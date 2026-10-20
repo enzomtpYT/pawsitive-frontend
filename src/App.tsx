@@ -1,0 +1,622 @@
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { format } from 'date-fns';
+import '@material/web/button/filled-button.js';
+import '@material/web/button/filled-tonal-button.js';
+import '@material/web/button/outlined-button.js';
+import '@material/web/iconbutton/icon-button.js';
+import '@material/web/progress/linear-progress.js';
+import '@material/web/divider/divider.js';
+
+import {
+  DayEntry,
+  MoodPalette,
+  Reminder,
+  TagCategory,
+  TagItem,
+  UserProfile,
+  UserSettings,
+} from './types/models';
+import { LocalDatabase } from './db/localDatabase';
+import { AuthService } from './services/authService';
+import { SyncService } from './services/syncService';
+import { NotificationServiceInstance } from './services/notificationService';
+import { resolvePalette } from './theme/palettes';
+import { AuthGate } from './components/AuthGate';
+import { CalendarView } from './components/CalendarView';
+import { DiaryView } from './components/DiaryView';
+import { StatsView } from './components/StatsView';
+import { HeartRateView } from './components/HeartRateView';
+import { SettingsView } from './components/SettingsView';
+import { DayDetailPanel } from './components/DayDetailPanel';
+
+type NavTab = 'calendar' | 'diary' | 'stats' | 'heart_rate' | 'settings';
+
+export const App: React.FC = () => {
+  const isOAuthCallback = new URLSearchParams(window.location.search).has('code');
+  const [user, setUser] = useState<UserProfile | null>(() =>
+    AuthService.getStoredUser(),
+  );
+  const [isReady, setIsReady] = useState<boolean>(false);
+  const [syncing, setSyncing] = useState<boolean>(false);
+  const [activeTab, setActiveTab] = useState<NavTab>('calendar');
+
+  const [entries, setEntries] = useState<DayEntry[]>([]);
+  const [categories, setCategories] = useState<TagCategory[]>([]);
+  const [tags, setTags] = useState<TagItem[]>([]);
+  const [customPalettes, setCustomPalettes] = useState<MoodPalette[]>([]);
+  const [reminders, setReminders] = useState<Reminder[]>([]);
+  const [settings, setSettings] = useState<UserSettings>({
+    theme_mode: 'dark',
+    is_amoled: false,
+    active_palette_id: 'classic',
+    biometric_lock_enabled: false,
+    extra_prefs: {},
+    updated_at: 0,
+  });
+  const [lastSyncTs, setLastSyncTs] = useState<number>(0);
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [showLogoutConfirm, setShowLogoutConfirm] = useState<boolean>(false);
+
+  const showToast = useCallback((msg: string) => {
+    setToastMessage(msg);
+    window.setTimeout(() => {
+      setToastMessage((prev) => (prev === msg ? null : prev));
+    }, 4000);
+  }, []);
+
+  const todayStr = useMemo(() => format(new Date(), 'yyyy-MM-dd'), []);
+  const [selectedDate, setSelectedDate] = useState<string>(todayStr);
+  const [drawerOpen, setDrawerOpen] = useState<boolean>(false);
+
+  const reloadLocalState = useCallback(async () => {
+    await LocalDatabase.ensureSeeded();
+    const [allEntries, allCats, allTags, allPals, curSettings, syncTs, allReminders] =
+      await Promise.all([
+        LocalDatabase.getAllEntries(false),
+        LocalDatabase.getCategories(false),
+        LocalDatabase.getTags(false),
+        LocalDatabase.getCustomPalettes(false),
+        LocalDatabase.getSettings(),
+        LocalDatabase.getLastSyncTimestamp(),
+        LocalDatabase.getReminders(false),
+      ]);
+    setEntries(allEntries);
+    setCategories(allCats);
+    setTags(allTags);
+    setCustomPalettes(allPals);
+    setSettings(curSettings);
+    setLastSyncTs(syncTs);
+    setReminders(allReminders);
+  }, []);
+
+  // Apply Material 3 theme attribute to document root
+  useEffect(() => {
+    const root = document.documentElement;
+    if (settings.is_amoled || settings.theme_mode === 'amoled') {
+      root.setAttribute('data-theme', 'amoled');
+    } else if (settings.theme_mode === 'light') {
+      root.setAttribute('data-theme', 'light');
+    } else {
+      root.setAttribute('data-theme', 'dark');
+    }
+  }, [settings.theme_mode, settings.is_amoled]);
+
+  // Initial session validation & delta downsync
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.has('code')) {
+      // Let AuthGate handle the OIDC callback exchange
+      setIsReady(true);
+      return;
+    }
+
+    (async () => {
+      await reloadLocalState();
+      if (AuthService.isAuthenticated()) {
+        try {
+          const freshUser = await AuthService.fetchCurrentUser();
+          setUser(freshUser);
+          setSyncing(true);
+          await SyncService.syncAll(false);
+          await reloadLocalState();
+        } catch {
+          setUser(null);
+        } finally {
+          setSyncing(false);
+        }
+      }
+      setIsReady(true);
+    })();
+  }, [reloadLocalState]);
+
+  // Periodic Auto-Sync (Every 30s + on Tab Visibility / Window Focus)
+  useEffect(() => {
+    if (!user || isOAuthCallback) return;
+
+    let inFlight = false;
+    const runAutoSync = async () => {
+      if (inFlight) return;
+      inFlight = true;
+      try {
+        const res = await SyncService.syncIfChanged();
+        if (res.ranSync && res.status?.success) {
+          await reloadLocalState();
+          if (res.status.pushedEntries > 0 || res.status.pulledEntries > 0) {
+            showToast('Cloud sync complete: entries updated');
+          }
+        }
+      } finally {
+        inFlight = false;
+      }
+    };
+
+    // 1. Periodic 30-second interval
+    const intervalId = window.setInterval(() => {
+      void runAutoSync();
+    }, 30_000);
+
+    // 2. On tab visibility change or window focus
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        void runAutoSync();
+      }
+    };
+    const handleFocus = () => {
+      void runAutoSync();
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('focus', handleFocus);
+
+    return () => {
+      window.clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('focus', handleFocus);
+    };
+  }, [user, isOAuthCallback, reloadLocalState, showToast]);
+
+  // Background Browser Notification Scheduler for Reminders
+  useEffect(() => {
+    if (!user) return;
+    const stopScheduler = NotificationServiceInstance.startScheduler(
+      async () => LocalDatabase.getReminders(false),
+      () => {
+        setSelectedDate(todayStr);
+        setDrawerOpen(true);
+      },
+    );
+    return () => {
+      stopScheduler();
+    };
+  }, [user, todayStr]);
+
+  const activePalette = useMemo(
+    () => resolvePalette(settings.active_palette_id, customPalettes),
+    [settings.active_palette_id, customPalettes],
+  );
+
+  const selectedEntry = useMemo(
+    () => entries.find((e) => e.date === selectedDate && !e.is_deleted) || null,
+    [entries, selectedDate],
+  );
+
+  const handleTriggerSync = async (forceFull = false) => {
+    setSyncing(true);
+    try {
+      const res = await SyncService.syncAll(forceFull);
+      await reloadLocalState();
+      if (res && (res.pushedEntries > 0 || res.pulledEntries > 0)) {
+        showToast('Cloud sync complete: entries updated');
+      }
+    } finally {
+      setSyncing(false);
+    }
+  };
+
+  const handleSaveReminder = async (item: Reminder) => {
+    await LocalDatabase.saveReminder(item);
+    await reloadLocalState();
+    await handleTriggerSync(false);
+  };
+
+  const handleDeleteReminder = async (id: string) => {
+    await LocalDatabase.deleteReminder(id);
+    await reloadLocalState();
+    await handleTriggerSync(false);
+  };
+
+  const handleSaveEntry = async (entry: DayEntry) => {
+    await LocalDatabase.saveEntry(entry);
+    await reloadLocalState();
+    await handleTriggerSync(false);
+  };
+
+  const handleDeleteEntry = async (date: string) => {
+    await LocalDatabase.softDeleteEntry(date);
+    await reloadLocalState();
+    setDrawerOpen(false);
+    await handleTriggerSync(false);
+  };
+
+  const handleCreateTag = async (categoryId: string, tagName: string) => {
+    const now = Date.now();
+    const newTag: TagItem = {
+      id: `tag_${now}`,
+      name: tagName,
+      category_id: categoryId,
+      is_custom: true,
+      created_at: now,
+      updated_at: now,
+      is_synced: false,
+      is_deleted: false,
+    };
+    await LocalDatabase.saveTag(newTag);
+    await reloadLocalState();
+    await handleTriggerSync(false);
+  };
+
+  const handleUpdateSettings = async (partial: Partial<UserSettings>) => {
+    await LocalDatabase.saveSettings(partial, true);
+    await reloadLocalState();
+    await handleTriggerSync(false);
+  };
+
+  const handleSelectDate = (date: string) => {
+    setSelectedDate(date);
+    setDrawerOpen(true);
+  };
+
+  const handleLogout = async () => {
+    AuthService.clearAuthSession();
+    await LocalDatabase.clearAllData();
+    setUser(null);
+  };
+
+  // Locked Gate: require VoidAuth / token login before showing any dashboard screen
+  if (!isReady) {
+    return null;
+  }
+
+  if (!user || isOAuthCallback) {
+    return (
+      <AuthGate
+        onAuthenticated={async (loggedInUser) => {
+          setUser(loggedInUser);
+          await reloadLocalState();
+        }}
+      />
+    );
+  }
+
+  const navItems: { id: NavTab; label: string; icon: string }[] = [
+    { id: 'calendar', label: 'Calendar', icon: 'calendar_month' },
+    { id: 'diary', label: 'Diary', icon: 'menu_book' },
+    { id: 'stats', label: 'Statistics', icon: 'monitoring' },
+    { id: 'heart_rate', label: 'Heart Rate', icon: 'favorite' },
+    { id: 'settings', label: 'Settings', icon: 'tune' },
+  ];
+
+  const showDetailDrawer =
+    drawerOpen ||
+    (window.innerWidth > 1024 &&
+      (activeTab === 'calendar' || activeTab === 'diary'));
+
+  return (
+    <div className="app-shell">
+      {/* Desktop Navigation Drawer / Tablet Navigation Rail */}
+      <aside className="m3-nav-sidebar">
+        <div className="m3-brand-header">
+          <div className="m3-brand-logo">P</div>
+          <div className="m3-brand-text">
+            <div className="m3-brand-title">Pawsitive</div>
+            <div className="m3-brand-subtitle">Mood & Biometrics</div>
+          </div>
+        </div>
+
+        <nav className="m3-nav-list">
+          {navItems.map((item) => {
+            const active = activeTab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                className={`m3-nav-item ${active ? 'active' : ''}`}
+                onClick={() => setActiveTab(item.id)}
+                title={item.label}
+              >
+                <span
+                  className={`material-symbols-rounded ${active ? 'filled' : ''}`}
+                >
+                  {item.icon}
+                </span>
+                <span className="m3-nav-label">{item.label}</span>
+              </button>
+            );
+          })}
+        </nav>
+
+        {/* Cloud Sync Status Pill in Sidebar Footer */}
+        <div
+          style={{
+            marginTop: 'auto',
+            paddingTop: 12,
+            borderTop: 'var(--card-border)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 8,
+          }}
+        >
+          <div
+            className="m3-sidebar-footer-text"
+            style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}
+          >
+            <div
+              style={{
+                fontSize: 12.5,
+                fontWeight: 700,
+                whiteSpace: 'nowrap',
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+              }}
+            >
+              {user.username}
+            </div>
+            <div
+              style={{
+                fontSize: 11,
+                color: syncing
+                  ? 'var(--md-sys-color-primary)'
+                  : 'var(--md-sys-color-on-surface-variant)',
+              }}
+            >
+              {syncing ? 'Syncing delta...' : 'Cloud Synced'}
+            </div>
+          </div>
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+            <button
+              type="button"
+              className="m3-icon-btn"
+              onClick={() => handleTriggerSync(false)}
+              title="Sync with Backend"
+              disabled={syncing}
+            >
+              <span className={`material-symbols-rounded ${syncing ? 'spin-anim' : ''}`}>
+                sync
+              </span>
+            </button>
+            <button
+              type="button"
+              className="m3-icon-btn"
+              onClick={() => setShowLogoutConfirm(true)}
+              title="Sign Out"
+            >
+              <span className="material-symbols-rounded">logout</span>
+            </button>
+          </div>
+        </div>
+      </aside>
+
+      {/* Main Workspace + Side-by-Side / Slide-Over Day Detail Editor */}
+      <div className="app-workspace">
+        <main className="app-main-scroll">
+          <div className="app-main-container">
+            {syncing && (
+              <div style={{ marginBottom: 12 }}>
+                <md-linear-progress indeterminate />
+              </div>
+            )}
+
+            {activeTab === 'calendar' && (
+              <CalendarView
+                entries={entries}
+                palette={activePalette}
+                selectedDate={selectedDate}
+                onSelectDate={handleSelectDate}
+                onRefresh={() => handleTriggerSync(false)}
+              />
+            )}
+
+            {activeTab === 'diary' && (
+              <DiaryView
+                entries={entries}
+                palette={activePalette}
+                selectedDate={selectedDate}
+                onSelectDate={handleSelectDate}
+              />
+            )}
+
+            {activeTab === 'stats' && (
+              <StatsView entries={entries} palette={activePalette} />
+            )}
+
+            {activeTab === 'heart_rate' && <HeartRateView />}
+
+            {activeTab === 'settings' && (
+              <SettingsView
+                user={user}
+                settings={settings}
+                customPalettes={customPalettes}
+                categories={categories}
+                tags={tags}
+                reminders={reminders}
+                lastSyncTs={lastSyncTs}
+                onUpdateSettings={handleUpdateSettings}
+                onSaveCustomPalette={async (pal) => {
+                  await LocalDatabase.saveCustomPalette(pal);
+                  await reloadLocalState();
+                  await handleTriggerSync(false);
+                }}
+                onDeleteCustomPalette={async (id) => {
+                  await LocalDatabase.deleteCustomPalette(id);
+                  await reloadLocalState();
+                  await handleTriggerSync(false);
+                }}
+                onSaveCategory={async (cat) => {
+                  await LocalDatabase.saveCategory(cat);
+                  await reloadLocalState();
+                  await handleTriggerSync(false);
+                }}
+                onDeleteCategory={async (id) => {
+                  await LocalDatabase.deleteCategory(id);
+                  await reloadLocalState();
+                  await handleTriggerSync(false);
+                }}
+                onSaveTag={async (tag) => {
+                  await LocalDatabase.saveTag(tag);
+                  await reloadLocalState();
+                  await handleTriggerSync(false);
+                }}
+                onDeleteTag={async (id) => {
+                  await LocalDatabase.deleteTag(id);
+                  await reloadLocalState();
+                  await handleTriggerSync(false);
+                }}
+                onSaveReminder={handleSaveReminder}
+                onDeleteReminder={handleDeleteReminder}
+                onReorderCategories={async (orderedIds) => {
+                  await LocalDatabase.reorderCategories(orderedIds);
+                  await reloadLocalState();
+                  await handleTriggerSync(false);
+                }}
+                onSyncNow={handleTriggerSync}
+                onLogout={() => setShowLogoutConfirm(true)}
+              />
+            )}
+          </div>
+        </main>
+
+        {/* Day Entry Detail Drawer (Persistent on Desktop Calendar/Diary, Slide-Over on Mobile/Tablet) */}
+        {showDetailDrawer && (
+          <aside className="app-detail-drawer">
+            <DayDetailPanel
+              date={selectedDate}
+              entry={selectedEntry}
+              palette={activePalette}
+              categories={categories}
+              tags={tags}
+              onSave={handleSaveEntry}
+              onDelete={handleDeleteEntry}
+              onCreateTag={handleCreateTag}
+              onClose={() => setDrawerOpen(false)}
+              onNavigateDate={handleSelectDate}
+            />
+          </aside>
+        )}
+      </div>
+
+      {/* Mobile Bottom Navigation Bar */}
+      <nav className="m3-bottom-nav">
+        {navItems.map((item) => {
+          const active = activeTab === item.id;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              className={`m3-bottom-nav-item ${active ? 'active' : ''}`}
+              onClick={() => {
+                setActiveTab(item.id);
+                setDrawerOpen(false);
+              }}
+            >
+              <div className="m3-bottom-nav-pill">
+                <span
+                  className={`material-symbols-rounded ${active ? 'filled' : ''}`}
+                >
+                  {item.icon}
+                </span>
+              </div>
+              <span>{item.label}</span>
+            </button>
+          );
+        })}
+      </nav>
+
+      {/* Sign Out Confirmation Modal */}
+      {showLogoutConfirm && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(0, 0, 0, 0.65)',
+            zIndex: 1100,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: 16,
+          }}
+          onClick={() => setShowLogoutConfirm(false)}
+        >
+          <div
+            className="m3-card-elevated"
+            style={{
+              maxWidth: 420,
+              width: '100%',
+              background: 'var(--md-sys-color-surface-container-high)',
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 12 }}>
+              <span
+                className="material-symbols-rounded"
+                style={{ fontSize: 28, color: 'var(--md-sys-color-error)' }}
+              >
+                logout
+              </span>
+              <h3 style={{ margin: 0, fontSize: 18, fontWeight: 700 }}>Sign Out</h3>
+            </div>
+            <p
+              style={{
+                margin: '0 0 20px 0',
+                fontSize: 14,
+                color: 'var(--md-sys-color-on-surface-variant)',
+                lineHeight: 1.5,
+              }}
+            >
+              Are you sure you want to sign out? Your session will end and local cached data on this browser will be cleared.
+            </p>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+              <button
+                type="button"
+                className="m3-btn-outlined"
+                onClick={() => setShowLogoutConfirm(false)}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="m3-btn-filled"
+                style={{
+                  background: 'var(--md-sys-color-error)',
+                  color: 'var(--md-sys-color-on-error)',
+                }}
+                onClick={async () => {
+                  setShowLogoutConfirm(false);
+                  await handleLogout();
+                }}
+              >
+                Sign Out
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Floating In-App Toast */}
+      {toastMessage && (
+        <div className="m3-toast-container">
+          <div className="m3-toast">
+            <span
+              className="material-symbols-rounded"
+              style={{ fontSize: 20, color: 'var(--md-sys-color-primary)' }}
+            >
+              cloud_done
+            </span>
+            <span>{toastMessage}</span>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

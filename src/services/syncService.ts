@@ -1,0 +1,402 @@
+import { LocalDatabase } from '../db/localDatabase';
+import {
+  DayEntry,
+  MoodPalette,
+  TagCategory,
+  TagItem,
+  UserSettings,
+} from '../types/models';
+import { AuthService } from './authService';
+
+export interface SyncStatusResult {
+  success: boolean;
+  pushedEntries: number;
+  pulledEntries: number;
+  serverTimestamp: number;
+  error?: string;
+}
+
+export const SyncService = {
+  /**
+   * Performs a bidirectional Last-Write-Wins (LWW) delta sync with the backend:
+   * 1. Pushes any local unsynced mutations (`is_synced === false`) via `POST /api/v1/sync/push`
+   * 2. Pulls remote delta changes since `last_sync_timestamp` via `GET /api/v1/sync/pull?since=...`
+   */
+  async syncAll(forceFullPull = false): Promise<SyncStatusResult> {
+    const token = AuthService.getAccessToken();
+    if (!token) {
+      return {
+        success: false,
+        pushedEntries: 0,
+        pulledEntries: 0,
+        serverTimestamp: 0,
+        error: 'Not authenticated',
+      };
+    }
+
+    const baseUrl = AuthService.getBackendUrl();
+    const headers = {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    };
+
+    try {
+      // 1. Gather dirty local records (or all records when forceFullPull is requested)
+      const allEntries = await LocalDatabase.getAllEntries(true);
+      const unsyncedEntries = forceFullPull
+        ? allEntries
+        : allEntries.filter((e) => !e.is_synced);
+
+      const allCategories = await LocalDatabase.getCategories(true);
+      const unsyncedCategories = forceFullPull
+        ? allCategories
+        : allCategories.filter((c) => !c.is_synced);
+
+      const allTags = await LocalDatabase.getTags(true);
+      const unsyncedTags = forceFullPull ? allTags : allTags.filter((t) => !t.is_synced);
+
+      const allPalettes = await LocalDatabase.getCustomPalettes(true);
+      const unsyncedPalettes = forceFullPull
+        ? allPalettes
+        : allPalettes.filter((p) => !p.is_synced);
+
+      const allReminders = await LocalDatabase.getReminders(true);
+      const unsyncedReminders = forceFullPull
+        ? allReminders
+        : allReminders.filter((r) => !r.is_synced);
+
+      const settings = await LocalDatabase.getSettings();
+      const unsyncedSettings =
+         settings.is_synced === false || (forceFullPull && settings.updated_at > 0)
+          ? settings
+          : null;
+
+      let pushedEntriesCount = 0;
+
+      const hasDirtyRecords =
+        unsyncedEntries.length > 0 ||
+        unsyncedCategories.length > 0 ||
+        unsyncedTags.length > 0 ||
+        unsyncedPalettes.length > 0 ||
+        unsyncedReminders.length > 0 ||
+        unsyncedSettings !== null;
+
+      if (hasDirtyRecords) {
+        // Map category type from 'tag' to 'tags' for backend schema compatibility
+        const mappedCategories = unsyncedCategories.map((c) => ({
+          ...c,
+          type: c.type === 'tag' ? 'tags' : c.type,
+          sort_order: c.sort_order ?? 0,
+        }));
+
+        // Map reminders time "HH:mm" to hour & minute
+        const mappedReminders = unsyncedReminders.map((r) => {
+          const [h, m] = (r.time || '20:00').split(':').map((n) => parseInt(n, 10) || 0);
+          return {
+            id: r.id,
+            hour: h,
+            minute: m,
+            message: r.body || r.title || 'How was your day today?',
+            is_enabled: r.is_enabled,
+            updated_at: r.updated_at,
+            is_deleted: r.is_deleted,
+          };
+        });
+
+        const pushRes = await fetch(`${baseUrl}/sync/push`, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            entries: unsyncedEntries,
+            categories: mappedCategories,
+            custom_tags: unsyncedTags,
+            custom_palettes: unsyncedPalettes,
+            reminders: mappedReminders,
+            settings: unsyncedSettings,
+          }),
+        });
+
+        if (!pushRes.ok) {
+          const errDetail = await pushRes.text().catch(() => '');
+          throw new Error(`Push failed with HTTP ${pushRes.status}: ${errDetail}`);
+        }
+        pushedEntriesCount = unsyncedEntries.length;
+        await LocalDatabase.markAllSynced();
+      }
+
+      // 2. Pull delta changes since lastSync
+      const since = forceFullPull ? 0 : await LocalDatabase.getLastSyncTimestamp();
+      const pullRes = await fetch(`${baseUrl}/sync/pull?since=${since}`, {
+        method: 'GET',
+        headers,
+      });
+
+      if (!pullRes.ok) {
+        throw new Error(`Pull failed with HTTP ${pullRes.status}`);
+      }
+
+      const pullData = (await pullRes.json()) as {
+        entries?: DayEntry[];
+        categories?: TagCategory[];
+        custom_tags?: TagItem[];
+        custom_palettes?: MoodPalette[];
+        reminders?: Array<{
+          id: string;
+          hour: number;
+          minute: number;
+          message: string;
+          is_enabled: boolean;
+          updated_at: number;
+          is_deleted: boolean;
+        }>;
+        settings?: UserSettings | null;
+        total_server_entries?: number;
+        server_timestamp?: number;
+      };
+
+      let pulledEntriesCount = 0;
+      for (const entry of pullData.entries ?? []) {
+        const applied = await LocalDatabase.upsertSyncedEntry(entry);
+        if (applied) pulledEntriesCount++;
+      }
+
+      // Self-healing check: if the server has fewer active entries than local IndexedDB,
+      // push the full local entry history so a new or wiped server receives everything.
+      if (!forceFullPull && typeof pullData.total_server_entries === 'number') {
+        const activeLocalEntries = await LocalDatabase.getAllEntries(false);
+        if (activeLocalEntries.length > pullData.total_server_entries) {
+          const allLocalWithDeleted = await LocalDatabase.getAllEntries(true);
+          const healRes = await fetch(`${baseUrl}/sync/push`, {
+            method: 'POST',
+            headers,
+            body: JSON.stringify({ entries: allLocalWithDeleted }),
+          });
+          if (healRes.ok) {
+            pushedEntriesCount += allLocalWithDeleted.length;
+          }
+        }
+      }
+
+      for (const cat of pullData.categories ?? []) {
+        await LocalDatabase.upsertSyncedCategory({
+          ...cat,
+          type: cat.type === ('tags' as any) ? 'tag' : cat.type,
+          sort_order: cat.sort_order ?? 0,
+        });
+      }
+
+      for (const tag of pullData.custom_tags ?? []) {
+        await LocalDatabase.upsertSyncedTag(tag);
+      }
+
+      for (const pal of pullData.custom_palettes ?? []) {
+        await LocalDatabase.upsertSyncedPalette(pal);
+      }
+
+      for (const rem of pullData.reminders ?? []) {
+        const timeStr = `${String(rem.hour).padStart(2, '0')}:${String(rem.minute).padStart(2, '0')}`;
+        await LocalDatabase.upsertSyncedReminder({
+          id: rem.id,
+          title: 'Daily Reminder',
+          body: rem.message,
+          time: timeStr,
+          days: [1, 2, 3, 4, 5, 6, 7],
+          is_enabled: rem.is_enabled,
+          created_at: rem.updated_at,
+          updated_at: rem.updated_at,
+          is_synced: true,
+          is_deleted: rem.is_deleted,
+        });
+      }
+
+      if (pullData.settings) {
+        await LocalDatabase.upsertSyncedSettings(pullData.settings);
+      }
+
+      const serverTs = pullData.server_timestamp || Date.now();
+      await LocalDatabase.setLastSyncTimestamp(serverTs);
+
+      return {
+        success: true,
+        pushedEntries: pushedEntriesCount,
+        pulledEntries: pulledEntriesCount,
+        serverTimestamp: serverTs,
+      };
+    } catch (err) {
+      return {
+        success: false,
+        pushedEntries: 0,
+        pulledEntries: 0,
+        serverTimestamp: 0,
+        error: err instanceof Error ? err.message : 'Sync failed',
+      };
+    }
+  },
+
+  /**
+   * Checks whether any local records (entries, categories, tags, palettes, reminders, settings)
+   * have unsynced changes that need to be pushed.
+   */
+  async hasLocalDirtyRecords(): Promise<boolean> {
+    return await LocalDatabase.hasUnsyncedChanges();
+  },
+
+  /**
+   * Lightweight server check: asks whether anything changed on the server since our last sync cursor.
+   */
+  async checkServerChanges(): Promise<{ hasChanges: boolean; totalEntries: number; serverTimestamp: number } | null> {
+    const token = AuthService.getAccessToken();
+    if (!token) return null;
+
+    const baseUrl = AuthService.getBackendUrl();
+    const since = await LocalDatabase.getLastSyncTimestamp();
+
+    try {
+      const res = await fetch(`${baseUrl}/sync/status?since=${since}`, {
+        method: 'GET',
+        headers: {
+          Authorization: `Bearer ${token}`,
+        },
+      });
+      if (!res.ok) return null;
+      const data = (await res.json()) as {
+        has_changes: boolean;
+        latest_server_timestamp: number;
+        total_server_entries: number;
+      };
+      return {
+        hasChanges: data.has_changes,
+        totalEntries: data.total_server_entries,
+        serverTimestamp: data.latest_server_timestamp,
+      };
+    } catch {
+      return null;
+    }
+  },
+
+  /**
+   * Periodic check: checks local dirty records or remote changes, and executes syncAll only if needed.
+   */
+  async syncIfChanged(): Promise<{ ranSync: boolean; status?: SyncStatusResult }> {
+    const isDirty = await this.hasLocalDirtyRecords();
+    if (isDirty) {
+      const res = await this.syncAll(false);
+      return { ranSync: true, status: res };
+    }
+
+    const serverStatus = await this.checkServerChanges();
+    if (serverStatus && serverStatus.hasChanges) {
+      const res = await this.syncAll(false);
+      return { ranSync: true, status: res };
+    }
+
+    return { ranSync: false };
+  },
+
+  /**
+   * Uploads an image file to `/api/v1/media/photos` and returns the media download URL
+   * (or falls back to a data URL if offline).
+   */
+  async uploadPhoto(file: File, entryId?: string): Promise<string> {
+    const token = AuthService.getAccessToken();
+    const baseUrl = AuthService.getBackendUrl();
+
+    if (token) {
+      try {
+        const formData = new FormData();
+        formData.append('file', file);
+        if (entryId) {
+          formData.append('entry_id', entryId);
+        }
+        const res = await fetch(`${baseUrl}/media/photos`, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${token}` },
+          body: formData,
+        });
+        if (res.ok) {
+          const data = (await res.json()) as { id: string; download_url: string };
+          return data.download_url;
+        }
+      } catch {
+        // Fallback to local base64 data URI below
+      }
+    }
+
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result));
+      reader.onerror = () => reject(new Error('Failed to read image file'));
+      reader.readAsDataURL(file);
+    });
+  },
+
+  /**
+   * Exports a Pawsitive-compatible JSON backup file from local IndexedDB.
+   */
+  async exportBackupJson(): Promise<string> {
+    const entries = await LocalDatabase.getAllEntries(false);
+    const categories = await LocalDatabase.getCategories(false);
+    const tags = await LocalDatabase.getTags(false);
+    const palettes = await LocalDatabase.getCustomPalettes(false);
+    const reminders = await LocalDatabase.getReminders(false);
+    const settings = await LocalDatabase.getSettings();
+
+    const payload = {
+      version: 2,
+      exported_at: new Date().toISOString(),
+      entries,
+      categories,
+      tags,
+      custom_palettes: palettes,
+      reminders,
+      settings,
+    };
+
+    return JSON.stringify(payload, null, 2);
+  },
+
+  /**
+   * Imports a Pawsitive JSON backup (supports both mobile v1 and unified v2 formats)
+   * into local IndexedDB and pushes to the backend.
+   */
+  async importBackupJson(rawJson: string): Promise<{ importedEntries: number }> {
+    const token = AuthService.getAccessToken();
+    const baseUrl = AuthService.getBackendUrl();
+    const parsed = JSON.parse(rawJson) as Record<string, unknown>;
+
+    // Also send to Backend /backup/import if authenticated so server is immediately updated
+    if (token) {
+      await fetch(`${baseUrl}/backup/import`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: rawJson,
+      }).catch(() => null);
+    }
+
+    const entries = (parsed.entries as DayEntry[] | undefined) ?? [];
+    let count = 0;
+    for (const rawEntry of entries) {
+      if (rawEntry && rawEntry.date) {
+        await LocalDatabase.saveEntry({
+          ...rawEntry,
+          scores: Array.isArray(rawEntry.scores) ? rawEntry.scores : [rawEntry.score ?? 3],
+          tags: Array.isArray(rawEntry.tags) ? rawEntry.tags : [],
+          emotions: Array.isArray(rawEntry.emotions) ? rawEntry.emotions : [],
+          images: Array.isArray(rawEntry.images) ? rawEntry.images : [],
+          habits:
+            rawEntry.habits && typeof rawEntry.habits === 'object' ? rawEntry.habits : {},
+          palette_id: rawEntry.palette_id || 'classic',
+          is_synced: false,
+          is_deleted: false,
+        });
+        count++;
+      }
+    }
+
+    await this.syncAll(true);
+    return { importedEntries: count };
+  },
+};

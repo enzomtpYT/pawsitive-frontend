@@ -1,0 +1,1480 @@
+import React, { useEffect, useState } from 'react';
+import {
+  ApiTokenInfo,
+  MoodPalette,
+  Reminder,
+  TagCategory,
+  TagItem,
+  ThemeMode,
+  UserProfile,
+  UserSettings,
+} from '../types/models';
+import {
+  argbToHex,
+  DEFAULT_PALETTES,
+  hexToArgb,
+} from '../theme/palettes';
+import { AuthService } from '../services/authService';
+import { LocalDatabase } from '../db/localDatabase';
+import { NotificationServiceInstance } from '../services/notificationService';
+
+interface SettingsViewProps {
+  user: UserProfile;
+  settings: UserSettings;
+  customPalettes: MoodPalette[];
+  categories: TagCategory[];
+  tags: TagItem[];
+  reminders: Reminder[];
+  lastSyncTs: number;
+  onUpdateSettings: (partial: Partial<UserSettings>) => Promise<void>;
+  onSaveCustomPalette: (pal: MoodPalette) => Promise<void>;
+  onDeleteCustomPalette: (id: string) => Promise<void>;
+  onSaveCategory: (cat: TagCategory) => Promise<void>;
+  onDeleteCategory: (id: string) => Promise<void>;
+  onSaveTag?: (tag: TagItem) => Promise<void>;
+  onDeleteTag: (id: string) => Promise<void>;
+  onSaveReminder: (rem: Reminder) => Promise<void>;
+  onDeleteReminder: (id: string) => Promise<void>;
+  onReorderCategories: (orderedIds: string[]) => Promise<void>;
+  onSyncNow: (forceFull?: boolean) => Promise<void>;
+  onLogout: () => void;
+}
+
+export const SettingsView: React.FC<SettingsViewProps> = ({
+  user,
+  settings,
+  customPalettes,
+  categories,
+  tags,
+  reminders,
+  lastSyncTs,
+  onUpdateSettings,
+  onSaveCustomPalette,
+  onDeleteCustomPalette,
+  onSaveCategory,
+  onDeleteCategory,
+  onSaveTag,
+  onDeleteTag,
+  onSaveReminder,
+  onDeleteReminder,
+  onReorderCategories,
+  onSyncNow,
+  onLogout,
+}) => {
+  const [newPalName, setNewPalName] = useState('');
+  const [newPalColors, setNewPalColors] = useState<string[]>([
+    '#E53935',
+    '#FB8C00',
+    '#FDD835',
+    '#7CB342',
+    '#00897B',
+  ]);
+
+  const [newCatName, setNewCatName] = useState('');
+  const [newCatType, setNewCatType] = useState<'tag' | 'counter' | 'duration'>(
+    'tag',
+  );
+  const [newCatUnit, setNewCatUnit] = useState('');
+
+  // Category inline editing and tag addition
+  const [editingCatId, setEditingCatId] = useState<string | null>(null);
+  const [editingUnit, setEditingUnit] = useState<string>('');
+  const [editingName, setEditingName] = useState<string>('');
+  const [addingTagCatId, setAddingTagCatId] = useState<string | null>(null);
+  const [newTagName, setNewTagName] = useState<string>('');
+
+  // Daily Reminders & Browser Notifications
+  const [notifPermission, setNotifPermission] = useState<NotificationPermission>(() =>
+    NotificationServiceInstance.getPermission(),
+  );
+  const [newReminderTime, setNewReminderTime] = useState('20:00');
+  const [newReminderMessage, setNewReminderMessage] = useState('How was your day today?');
+  const [isAddingReminder, setIsAddingReminder] = useState(false);
+
+  const handleRequestNotifPermission = async () => {
+    const perm = await NotificationServiceInstance.requestPermission();
+    setNotifPermission(perm);
+    if (perm === 'granted') {
+      NotificationServiceInstance.sendNotification('Pawsitive Notifications Enabled', {
+        body: 'Daily reminders are active and will notify you at your scheduled times!',
+      });
+    }
+  };
+
+  const handleTestNotification = () => {
+    NotificationServiceInstance.sendNotification('Daily Mood Check-in', {
+      body: 'This is a test reminder from Pawsitive! Time to log your daily mood.',
+    });
+  };
+
+  const handleCreateReminder = async () => {
+    const now = Date.now();
+    const newRem: Reminder = {
+      id: crypto.randomUUID(),
+      title: 'Daily Reminder',
+      body: newReminderMessage.trim() || 'How was your day today?',
+      time: newReminderTime || '20:00',
+      days: [1, 2, 3, 4, 5, 6, 7],
+      is_enabled: true,
+      created_at: now,
+      updated_at: now,
+      is_synced: false,
+      is_deleted: false,
+    };
+    await onSaveReminder(newRem);
+    setIsAddingReminder(false);
+  };
+
+  const handleStartEditCat = (cat: TagCategory) => {
+    setEditingCatId(cat.id);
+    setEditingName(cat.name);
+    setEditingUnit(cat.unit || '');
+  };
+
+  const handleSaveCatEdit = async (cat: TagCategory) => {
+    await onSaveCategory({
+      ...cat,
+      name: editingName.trim() || cat.name,
+      unit: cat.type === 'counter' ? (editingUnit.trim() || null) : null,
+      updated_at: Date.now(),
+    });
+    setEditingCatId(null);
+  };
+
+  const handleMoveCategory = async (index: number, direction: 'up' | 'down') => {
+    const targetIndex = direction === 'up' ? index - 1 : index + 1;
+    if (targetIndex < 0 || targetIndex >= categories.length) return;
+    const newCategories = [...categories];
+    const [moved] = newCategories.splice(index, 1);
+    newCategories.splice(targetIndex, 0, moved);
+    const orderedIds = newCategories.map((c) => c.id);
+    await onReorderCategories(orderedIds);
+  };
+
+  const handleAddTagToCategory = async (cat: TagCategory) => {
+    const name = newTagName.trim();
+    if (!name) return;
+    const now = Date.now();
+    const newTag: TagItem = {
+      id: `tag_${now}`,
+      name,
+      category_id: cat.id,
+      is_custom: true,
+      created_at: now,
+      updated_at: now,
+      is_synced: false,
+      is_deleted: false,
+    };
+    if (onSaveTag) {
+      await onSaveTag(newTag);
+    } else {
+      await LocalDatabase.saveTag(newTag);
+      await onSyncNow(false);
+    }
+    setNewTagName('');
+    setAddingTagCatId(null);
+  };
+
+  // Personal Access Tokens (PATs)
+  const [tokens, setTokens] = useState<ApiTokenInfo[]>([]);
+  const [tokenName, setTokenName] = useState('');
+  const [createdRawToken, setCreatedRawToken] = useState<string | null>(null);
+  const [tokenStatus, setTokenStatus] = useState<string | null>(null);
+  const [backupStatus, setBackupStatus] = useState<string | null>(null);
+
+  useEffect(() => {
+    AuthService.listApiTokens().then(setTokens).catch(() => {});
+  }, []);
+
+  const allPalettes = [...DEFAULT_PALETTES, ...customPalettes];
+
+  const handleAddPalette = async () => {
+    if (!newPalName.trim()) return;
+    const now = Date.now();
+    const p: MoodPalette = {
+      id: `custom_${now}`,
+      name: newPalName.trim(),
+      colors: newPalColors.map((hex) => hexToArgb(hex)),
+      is_custom: true,
+      created_at: now,
+      updated_at: now,
+      is_synced: false,
+      is_deleted: false,
+    };
+    await onSaveCustomPalette(p);
+    await onUpdateSettings({ active_palette_id: p.id });
+    setNewPalName('');
+  };
+
+  const handleAddCategory = async () => {
+    if (!newCatName.trim()) return;
+    const now = Date.now();
+    const cat: TagCategory = {
+      id: `cat_${now}`,
+      name: newCatName.trim(),
+      description: '',
+      type: newCatType,
+      unit: newCatType === 'counter' ? (newCatUnit.trim() || null) : null,
+      icon_code: null,
+      is_default: false,
+      created_at: now,
+      updated_at: now,
+      is_synced: false,
+      is_deleted: false,
+    };
+    await onSaveCategory(cat);
+    setNewCatName('');
+    setNewCatUnit('');
+  };
+
+  const handleCreateToken = async () => {
+    if (!tokenName.trim()) return;
+    try {
+      setTokenStatus('Creating token...');
+      const created = await AuthService.createApiToken(
+        tokenName.trim(),
+        ['sync:read', 'sync:write', 'heart_rate:read', 'heart_rate:write'],
+        365,
+      );
+      setCreatedRawToken(created.raw_token || null);
+      setTokenName('');
+      setTokenStatus(null);
+      const updated = await AuthService.listApiTokens();
+      setTokens(updated);
+    } catch (err) {
+      setTokenStatus(
+        err instanceof Error ? err.message : 'Failed to create token',
+      );
+    }
+  };
+
+  const handleRevokeToken = async (id: string) => {
+    await AuthService.revokeApiToken(id);
+    const updated = await AuthService.listApiTokens();
+    setTokens(updated);
+  };
+
+  const handleExportBackup = async () => {
+    const entries = await LocalDatabase.getAllEntries(false);
+    const cats = await LocalDatabase.getCategories(false);
+    const allTags = await LocalDatabase.getTags(false);
+    const pals = await LocalDatabase.getCustomPalettes(false);
+    const rems = await LocalDatabase.getReminders(false);
+    const curSettings = await LocalDatabase.getSettings();
+
+    const payload = {
+      version: 2,
+      exported_at: new Date().toISOString(),
+      entries,
+      categories: cats,
+      tags: allTags,
+      custom_palettes: pals,
+      reminders: rems,
+      settings: curSettings,
+    };
+
+    const blob = new Blob([JSON.stringify(payload, null, 2)], {
+      type: 'application/json',
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `healthplatform-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleImportBackup = async (file: File) => {
+    try {
+      setBackupStatus('Importing backup...');
+      const text = await file.text();
+      const data = JSON.parse(text);
+      if (Array.isArray(data.entries)) {
+        for (const e of data.entries) {
+          await LocalDatabase.saveEntry(e);
+        }
+      }
+      if (Array.isArray(data.categories)) {
+        for (const c of data.categories) {
+          await LocalDatabase.saveCategory(c);
+        }
+      }
+      if (Array.isArray(data.tags)) {
+        for (const t of data.tags) {
+          await LocalDatabase.saveTag(t);
+        }
+      }
+      if (Array.isArray(data.custom_palettes)) {
+        for (const p of data.custom_palettes) {
+          await LocalDatabase.saveCustomPalette(p);
+        }
+      }
+      await onSyncNow(false);
+      setBackupStatus('Backup imported successfully.');
+      setTimeout(() => setBackupStatus(null), 4000);
+    } catch {
+      setBackupStatus('Error: Invalid backup JSON file.');
+      setTimeout(() => setBackupStatus(null), 5000);
+    }
+  };
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+      {/* Account & Cloud Sync Card */}
+      <div className="m3-card">
+        <div
+          style={{
+            display: 'flex',
+            flexWrap: 'wrap',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 16,
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
+            <div
+              style={{
+                width: 48,
+                height: 48,
+                borderRadius: '50%',
+                background: 'var(--md-sys-color-primary-container)',
+                color: 'var(--md-sys-color-on-primary-container)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                fontWeight: 700,
+                fontSize: 20,
+              }}
+            >
+              {(user.username || user.email || 'U')[0].toUpperCase()}
+            </div>
+            <div>
+              <h3 style={{ margin: 0, fontSize: 17, fontWeight: 700 }}>
+                {user.username || 'HealthPlatform User'}
+              </h3>
+              <div
+                style={{
+                  fontSize: 13,
+                  color: 'var(--md-sys-color-on-surface-variant)',
+                }}
+              >
+                {user.email || user.id}
+              </div>
+              <div
+                style={{
+                  fontSize: 12,
+                  color: 'var(--md-sys-color-outline)',
+                  marginTop: 4,
+                }}
+              >
+                Last synced:{' '}
+                {lastSyncTs > 0
+                  ? new Date(lastSyncTs).toLocaleString()
+                  : 'Never'}
+              </div>
+            </div>
+          </div>
+
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+            <button
+              type="button"
+              className="m3-btn-tonal"
+              onClick={() => onSyncNow(false)}
+            >
+              <span className="material-symbols-rounded" style={{ fontSize: 18 }}>
+                sync
+              </span>
+              Sync Now
+            </button>
+            <button
+              type="button"
+              className="m3-btn-outlined"
+              onClick={() => onSyncNow(true)}
+            >
+              <span className="material-symbols-rounded" style={{ fontSize: 18 }}>
+                cloud_download
+              </span>
+              Force Full Pull
+            </button>
+            <button
+              type="button"
+              className="m3-btn-outlined"
+              onClick={onLogout}
+              style={{ color: 'var(--md-sys-color-error)' }}
+            >
+              <span className="material-symbols-rounded" style={{ fontSize: 18 }}>
+                logout
+              </span>
+              Sign Out
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* Appearance & Theme Mode */}
+      <div className="m3-card">
+        <div
+          style={{
+            display: 'flex',
+            flexWrap: 'wrap',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 12,
+            marginBottom: 16,
+          }}
+        >
+          <div>
+            <h3 style={{ margin: 0, fontSize: 17, fontWeight: 700 }}>
+              Theme &amp; Mood Palettes
+            </h3>
+            <p
+              style={{
+                margin: '4px 0 0 0',
+                fontSize: 13,
+                color: 'var(--md-sys-color-on-surface-variant)',
+              }}
+            >
+              Matches the HealthPlatform Android App color palettes &amp; AMOLED mode
+            </p>
+          </div>
+
+          <div className="segmented-group">
+            {(
+              [
+                { id: 'dark', label: 'Dark M3', amoled: false },
+                { id: 'amoled', label: 'AMOLED', amoled: true },
+                { id: 'light', label: 'Light', amoled: false },
+              ] as const
+            ).map((opt) => {
+              const active =
+                opt.id === 'amoled'
+                  ? settings.is_amoled
+                  : !settings.is_amoled && settings.theme_mode === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  className={`segmented-btn ${active ? 'active' : ''}`}
+                  onClick={() =>
+                    onUpdateSettings({
+                      theme_mode: (opt.id === 'amoled'
+                        ? 'dark'
+                        : opt.id) as ThemeMode,
+                      is_amoled: opt.amoled,
+                    })
+                  }
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))',
+            gap: 12,
+          }}
+        >
+          {allPalettes.map((p) => {
+            const isSelected = p.id === settings.active_palette_id;
+            return (
+              <div
+                key={p.id}
+                onClick={() => onUpdateSettings({ active_palette_id: p.id })}
+                style={{
+                  padding: 14,
+                  borderRadius: 16,
+                  border: isSelected
+                    ? '2px solid var(--md-sys-color-primary)'
+                    : '1px solid rgba(255,255,255,0.08)',
+                  background: isSelected
+                    ? 'rgba(186, 195, 255, 0.1)'
+                    : 'var(--md-sys-color-surface)',
+                  cursor: 'pointer',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 10,
+                }}
+              >
+                <div
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                  }}
+                >
+                  <span style={{ fontWeight: 700, fontSize: 14 }}>{p.name}</span>
+                  {p.is_custom && (
+                    <button
+                      type="button"
+                      className="m3-icon-btn"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onDeleteCustomPalette(p.id);
+                      }}
+                      style={{
+                        width: 26,
+                        height: 26,
+                        color: 'var(--md-sys-color-error)',
+                      }}
+                    >
+                      <span
+                        className="material-symbols-rounded"
+                        style={{ fontSize: 16 }}
+                      >
+                        delete
+                      </span>
+                    </button>
+                  )}
+                </div>
+                <div style={{ display: 'flex', gap: 6 }}>
+                  {p.colors.map((argb, idx) => (
+                    <div
+                      key={idx}
+                      style={{
+                        flex: 1,
+                        height: 22,
+                        borderRadius: 6,
+                        background: argbToHex(argb),
+                      }}
+                    />
+                  ))}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+
+        {/* Custom Palette Creator */}
+        <div
+          style={{
+            marginTop: 16,
+            paddingTop: 16,
+            borderTop: '1px solid rgba(255,255,255,0.06)',
+            display: 'flex',
+            flexWrap: 'wrap',
+            gap: 12,
+            alignItems: 'center',
+          }}
+        >
+          <input
+            type="text"
+            value={newPalName}
+            onChange={(e) => setNewPalName(e.target.value)}
+            placeholder="Custom palette name..."
+            style={{
+              padding: '9px 14px',
+              borderRadius: 10,
+              border: '1px solid rgba(255,255,255,0.12)',
+              background: 'var(--md-sys-color-surface)',
+              color: 'var(--md-sys-color-on-surface)',
+              fontSize: 13,
+              outline: 'none',
+            }}
+          />
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+            {newPalColors.map((hex, i) => (
+              <input
+                key={i}
+                type="color"
+                value={hex}
+                onChange={(e) =>
+                  setNewPalColors((prev) =>
+                    prev.map((c, idx) => (idx === i ? e.target.value : c)),
+                  )
+                }
+                style={{
+                  width: 34,
+                  height: 34,
+                  border: 'none',
+                  borderRadius: 8,
+                  cursor: 'pointer',
+                  background: 'transparent',
+                }}
+                title={`Score ${i + 1} color`}
+              />
+            ))}
+          </div>
+          <button
+            type="button"
+            className="m3-btn-tonal"
+            onClick={handleAddPalette}
+          >
+            <span className="material-symbols-rounded" style={{ fontSize: 18 }}>
+              palette
+            </span>
+            Create Palette
+          </button>
+        </div>
+      </div>
+
+      {/* Template Categories & Custom Tags Manager */}
+      <div className="m3-card">
+        <h3 style={{ margin: '0 0 12px 0', fontSize: 17, fontWeight: 700 }}>
+          Tracking Categories &amp; Habits
+        </h3>
+        <div
+          style={{
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 12,
+            marginBottom: 16,
+          }}
+        >
+          {categories.map((cat, idx) => {
+            const catTags = tags.filter(
+              (t) =>
+                !t.is_deleted &&
+                (t.category_id === cat.id ||
+                  t.name.toLowerCase() === cat.name.toLowerCase()),
+            );
+            const isEditing = editingCatId === cat.id;
+            const isAddingTag = addingTagCatId === cat.id;
+
+            return (
+              <div
+                key={cat.id}
+                style={{
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 10,
+                  padding: '12px 16px',
+                  borderRadius: 14,
+                  background: 'var(--md-sys-color-surface)',
+                  border: '1px solid rgba(255,255,255,0.06)',
+                }}
+              >
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    flexWrap: 'wrap',
+                    gap: 8,
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                    <span
+                      className="material-symbols-rounded"
+                      style={{ color: 'var(--md-sys-color-primary)', fontSize: 22 }}
+                    >
+                      {cat.type === 'counter'
+                        ? 'water_drop'
+                        : cat.type === 'duration'
+                          ? 'timer'
+                          : 'sell'}
+                    </span>
+                    <div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                        <span style={{ fontWeight: 700, fontSize: 15 }}>
+                          {cat.name}
+                        </span>
+                        {cat.type === 'counter' && cat.unit && (
+                          <span
+                            style={{
+                              padding: '2px 8px',
+                              borderRadius: 6,
+                              background: 'rgba(186, 195, 255, 0.14)',
+                              color: 'var(--md-sys-color-primary)',
+                              fontSize: 11,
+                              fontWeight: 700,
+                            }}
+                          >
+                            Unit: {cat.unit}
+                          </span>
+                        )}
+                      </div>
+                      <div
+                        style={{
+                          fontSize: 11,
+                          color: 'var(--md-sys-color-outline)',
+                          textTransform: 'uppercase',
+                          marginTop: 2,
+                        }}
+                      >
+                        {cat.type === 'counter'
+                          ? 'Counter Habit'
+                          : cat.type === 'duration'
+                            ? 'Duration Habit'
+                            : 'Tag Group'}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                    <button
+                      type="button"
+                      className="m3-icon-btn"
+                      disabled={idx === 0}
+                      onClick={() => handleMoveCategory(idx, 'up')}
+                      title="Move Up"
+                    >
+                      <span className="material-symbols-rounded" style={{ fontSize: 18 }}>
+                        arrow_upward
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      className="m3-icon-btn"
+                      disabled={idx === categories.length - 1}
+                      onClick={() => handleMoveCategory(idx, 'down')}
+                      title="Move Down"
+                    >
+                      <span className="material-symbols-rounded" style={{ fontSize: 18 }}>
+                        arrow_downward
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      className="m3-icon-btn"
+                      onClick={() =>
+                        isEditing ? setEditingCatId(null) : handleStartEditCat(cat)
+                      }
+                      title="Edit Category & Unit"
+                    >
+                      <span className="material-symbols-rounded" style={{ fontSize: 18 }}>
+                        {isEditing ? 'close' : 'edit'}
+                      </span>
+                    </button>
+                    {(cat.type === 'tag' ||
+                      cat.type === 'sport' ||
+                      cat.type === 'nested') && (
+                      <button
+                        type="button"
+                        className="m3-icon-btn-tonal"
+                        onClick={() =>
+                          setAddingTagCatId(isAddingTag ? null : cat.id)
+                        }
+                        title="Add Tag to Group"
+                      >
+                        <span className="material-symbols-rounded" style={{ fontSize: 18 }}>
+                          {isAddingTag ? 'close' : 'add'}
+                        </span>
+                      </button>
+                    )}
+                    {!cat.is_default && (
+                      <button
+                        type="button"
+                        className="m3-icon-btn"
+                        onClick={() => onDeleteCategory(cat.id)}
+                        style={{ color: 'var(--md-sys-color-error)' }}
+                        title="Delete Category"
+                      >
+                        <span
+                          className="material-symbols-rounded"
+                          style={{ fontSize: 18 }}
+                        >
+                          delete
+                        </span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {/* Inline Edit Form for Name & Unit */}
+                {isEditing && (
+                  <div
+                    style={{
+                      display: 'flex',
+                      flexWrap: 'wrap',
+                      gap: 8,
+                      padding: 10,
+                      borderRadius: 10,
+                      background: 'rgba(255,255,255,0.03)',
+                      alignItems: 'center',
+                    }}
+                  >
+                    <input
+                      type="text"
+                      value={editingName}
+                      onChange={(e) => setEditingName(e.target.value)}
+                      placeholder="Category name"
+                      style={{
+                        padding: '6px 12px',
+                        borderRadius: 8,
+                        border: '1px solid var(--md-sys-color-outline-variant)',
+                        background: 'var(--md-sys-color-surface-container)',
+                        color: 'var(--md-sys-color-on-surface)',
+                        fontSize: 13,
+                        outline: 'none',
+                        flex: 1,
+                        minWidth: 140,
+                      }}
+                    />
+                    {cat.type === 'counter' && (
+                      <input
+                        type="text"
+                        value={editingUnit}
+                        onChange={(e) => setEditingUnit(e.target.value)}
+                        placeholder="Unit (e.g. glasses, km, times)"
+                        style={{
+                          padding: '6px 12px',
+                          borderRadius: 8,
+                          border: '1px solid var(--md-sys-color-outline-variant)',
+                          background: 'var(--md-sys-color-surface-container)',
+                          color: 'var(--md-sys-color-on-surface)',
+                          fontSize: 13,
+                          outline: 'none',
+                          width: 180,
+                        }}
+                      />
+                    )}
+                    <button
+                      type="button"
+                      className="m3-btn-filled"
+                      onClick={() => handleSaveCatEdit(cat)}
+                      style={{ padding: '6px 14px', fontSize: 12.5 }}
+                    >
+                      Save
+                    </button>
+                    <button
+                      type="button"
+                      className="m3-btn-outlined"
+                      onClick={() => setEditingCatId(null)}
+                      style={{ padding: '6px 12px', fontSize: 12.5 }}
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                )}
+
+                {/* Add Tag to this category */}
+                {isAddingTag && (
+                  <div
+                    style={{
+                      display: 'flex',
+                      gap: 8,
+                      alignItems: 'center',
+                      padding: 8,
+                      borderRadius: 10,
+                      background: 'rgba(255,255,255,0.03)',
+                    }}
+                  >
+                    <input
+                      type="text"
+                      value={newTagName}
+                      onChange={(e) => setNewTagName(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          handleAddTagToCategory(cat);
+                        }
+                      }}
+                      placeholder={`New tag name for ${cat.name}...`}
+                      style={{
+                        flex: 1,
+                        padding: '6px 12px',
+                        borderRadius: 8,
+                        border: '1px solid var(--md-sys-color-outline-variant)',
+                        background: 'var(--md-sys-color-surface-container)',
+                        color: 'var(--md-sys-color-on-surface)',
+                        fontSize: 13,
+                        outline: 'none',
+                      }}
+                    />
+                    <button
+                      type="button"
+                      className="m3-btn-tonal"
+                      onClick={() => handleAddTagToCategory(cat)}
+                      style={{ padding: '6px 14px', fontSize: 12.5 }}
+                    >
+                      Add Tag
+                    </button>
+                  </div>
+                )}
+
+                {/* Tags in group */}
+                {(cat.type === 'tag' ||
+                  cat.type === 'sport' ||
+                  cat.type === 'nested') && (
+                  <div>
+                    {catTags.length > 0 ? (
+                      <div className="chip-group">
+                        {catTags.map((t) => (
+                          <span
+                            key={t.id}
+                            className="tag-chip"
+                            style={{ padding: '4px 10px', fontSize: 12 }}
+                          >
+                            {t.name}
+                            <button
+                              type="button"
+                              onClick={() => onDeleteTag(t.id)}
+                              style={{
+                                background: 'none',
+                                border: 'none',
+                                color: 'inherit',
+                                cursor: 'pointer',
+                                padding: 0,
+                                display: 'inline-flex',
+                              }}
+                              title="Delete Tag"
+                            >
+                              <span
+                                className="material-symbols-rounded"
+                                style={{ fontSize: 14 }}
+                              >
+                                close
+                              </span>
+                            </button>
+                          </span>
+                        ))}
+                      </div>
+                    ) : (
+                      <span
+                        style={{
+                          fontSize: 12,
+                          color: 'var(--md-sys-color-outline)',
+                          fontStyle: 'italic',
+                        }}
+                      >
+                        No tags in this group yet. Click + to add tags.
+                      </span>
+                    )}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+
+        {/* Add New Category Bar with Unit Input */}
+        <div
+          style={{
+            display: 'flex',
+            flexWrap: 'wrap',
+            gap: 10,
+            alignItems: 'center',
+          }}
+        >
+          <input
+            type="text"
+            value={newCatName}
+            onChange={(e) => setNewCatName(e.target.value)}
+            placeholder="New category or habit name..."
+            style={{
+              flex: 1,
+              minWidth: 160,
+              padding: '9px 14px',
+              borderRadius: 10,
+              border: '1px solid rgba(255,255,255,0.12)',
+              background: 'var(--md-sys-color-surface)',
+              color: 'var(--md-sys-color-on-surface)',
+              fontSize: 13,
+              outline: 'none',
+            }}
+          />
+          <select
+            value={newCatType}
+            onChange={(e) =>
+              setNewCatType(e.target.value as 'tag' | 'counter' | 'duration')
+            }
+            style={{
+              padding: '9px 14px',
+              borderRadius: 10,
+              border: '1px solid rgba(255,255,255,0.12)',
+              background: 'var(--md-sys-color-surface)',
+              color: 'var(--md-sys-color-on-surface)',
+              fontSize: 13,
+              outline: 'none',
+            }}
+          >
+            <option value="tag">Tag Group</option>
+            <option value="counter">Counter Habit (+ / -)</option>
+            <option value="duration">Duration Habit (Hours &amp; Minutes)</option>
+          </select>
+          {newCatType === 'counter' && (
+            <input
+              type="text"
+              value={newCatUnit}
+              onChange={(e) => setNewCatUnit(e.target.value)}
+              placeholder="Unit (e.g. glasses, km, times)"
+              style={{
+                width: 140,
+                padding: '9px 14px',
+                borderRadius: 10,
+                border: '1px solid rgba(255,255,255,0.12)',
+                background: 'var(--md-sys-color-surface)',
+                color: 'var(--md-sys-color-on-surface)',
+                fontSize: 13,
+                outline: 'none',
+              }}
+            />
+          )}
+          <button
+            type="button"
+            className="m3-btn-tonal"
+            onClick={handleAddCategory}
+          >
+            <span className="material-symbols-rounded" style={{ fontSize: 18 }}>
+              add
+            </span>
+            Add Category
+          </button>
+        </div>
+      </div>
+
+      {/* Daily Reminders & Browser Notifications */}
+      <div className="m3-card">
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            flexWrap: 'wrap',
+            gap: 12,
+            marginBottom: 12,
+          }}
+        >
+          <div>
+            <h3 style={{ margin: 0, fontSize: 17, fontWeight: 700 }}>
+              Daily Reminders &amp; Browser Notifications
+            </h3>
+            <p
+              style={{
+                margin: '4px 0 0 0',
+                fontSize: 13,
+                color: 'var(--md-sys-color-on-surface-variant)',
+              }}
+            >
+              Get daily notifications in your browser reminding you to log your mood and habits.
+            </p>
+          </div>
+
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+            {notifPermission === 'granted' ? (
+              <>
+                <span
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 6,
+                    padding: '6px 12px',
+                    borderRadius: 8,
+                    background: 'rgba(102, 187, 106, 0.15)',
+                    color: '#66bb6a',
+                    fontSize: 12,
+                    fontWeight: 700,
+                  }}
+                >
+                  <span className="material-symbols-rounded" style={{ fontSize: 16 }}>
+                    notifications_active
+                  </span>
+                  Active
+                </span>
+                <button
+                  type="button"
+                  className="m3-btn-outlined"
+                  onClick={handleTestNotification}
+                  title="Send test notification"
+                >
+                  Test Notification
+                </button>
+              </>
+            ) : notifPermission === 'denied' ? (
+              <span
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 6,
+                  padding: '6px 12px',
+                  borderRadius: 8,
+                  background: 'rgba(239, 83, 80, 0.15)',
+                  color: 'var(--md-sys-color-error)',
+                  fontSize: 12,
+                  fontWeight: 700,
+                }}
+              >
+                <span className="material-symbols-rounded" style={{ fontSize: 16 }}>
+                  notifications_off
+                </span>
+                Blocked in Browser
+              </span>
+            ) : (
+              <button
+                type="button"
+                className="m3-btn-filled"
+                onClick={handleRequestNotifPermission}
+              >
+                <span className="material-symbols-rounded" style={{ fontSize: 18 }}>
+                  notifications
+                </span>
+                Enable Notifications
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Reminders List */}
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginTop: 16 }}>
+          {reminders.filter((r) => !r.is_deleted).length === 0 ? (
+            <p
+              style={{
+                fontSize: 13,
+                color: 'var(--md-sys-color-outline)',
+                margin: '8px 0',
+              }}
+            >
+              No reminders scheduled. Add your first reminder below!
+            </p>
+          ) : (
+            reminders
+              .filter((r) => !r.is_deleted)
+              .map((rem) => (
+                <div
+                  key={rem.id}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    padding: '10px 14px',
+                    borderRadius: 12,
+                    background: 'var(--md-sys-color-surface)',
+                    border: '1px solid rgba(255,255,255,0.06)',
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                    <input
+                      type="time"
+                      value={rem.time}
+                      onChange={(e) =>
+                        onSaveReminder({
+                          ...rem,
+                          time: e.target.value || rem.time,
+                          updated_at: Date.now(),
+                          is_synced: false,
+                        })
+                      }
+                      style={{
+                        background: 'transparent',
+                        border: '1px solid rgba(255,255,255,0.14)',
+                        borderRadius: 8,
+                        color: 'var(--md-sys-color-on-surface)',
+                        padding: '4px 8px',
+                        fontSize: 14,
+                        fontWeight: 700,
+                        outline: 'none',
+                      }}
+                    />
+                    <div>
+                      <div style={{ fontSize: 14, fontWeight: 600 }}>{rem.body || rem.title}</div>
+                      <div style={{ fontSize: 11, color: 'var(--md-sys-color-outline)' }}>
+                        Daily ({rem.time})
+                      </div>
+                    </div>
+                  </div>
+
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                    <button
+                      type="button"
+                      className={`tag-chip ${rem.is_enabled ? 'selected' : ''}`}
+                      style={{ fontSize: 12, padding: '4px 10px' }}
+                      onClick={() =>
+                        onSaveReminder({
+                          ...rem,
+                          is_enabled: !rem.is_enabled,
+                          updated_at: Date.now(),
+                          is_synced: false,
+                        })
+                      }
+                    >
+                      {rem.is_enabled ? 'Enabled' : 'Disabled'}
+                    </button>
+                    <button
+                      type="button"
+                      className="m3-icon-btn"
+                      onClick={() => onDeleteReminder(rem.id)}
+                      style={{ color: 'var(--md-sys-color-error)' }}
+                      title="Delete reminder"
+                    >
+                      <span className="material-symbols-rounded" style={{ fontSize: 18 }}>
+                        delete
+                      </span>
+                    </button>
+                  </div>
+                </div>
+              ))
+          )}
+        </div>
+
+        {/* Add Reminder Form */}
+        {isAddingReminder ? (
+          <div
+            style={{
+              marginTop: 14,
+              padding: 12,
+              borderRadius: 12,
+              background: 'var(--md-sys-color-surface)',
+              border: '1px solid rgba(255,255,255,0.1)',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 10,
+            }}
+          >
+            <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
+              <input
+                type="time"
+                value={newReminderTime}
+                onChange={(e) => setNewReminderTime(e.target.value)}
+                style={{
+                  padding: '8px 12px',
+                  borderRadius: 8,
+                  border: '1px solid rgba(255,255,255,0.14)',
+                  background: 'var(--md-sys-color-surface)',
+                  color: 'var(--md-sys-color-on-surface)',
+                  fontSize: 14,
+                  fontWeight: 700,
+                  outline: 'none',
+                }}
+              />
+              <input
+                type="text"
+                value={newReminderMessage}
+                onChange={(e) => setNewReminderMessage(e.target.value)}
+                placeholder="Reminder message..."
+                style={{
+                  flex: 1,
+                  minWidth: 200,
+                  padding: '8px 12px',
+                  borderRadius: 8,
+                  border: '1px solid rgba(255,255,255,0.14)',
+                  background: 'var(--md-sys-color-surface)',
+                  color: 'var(--md-sys-color-on-surface)',
+                  fontSize: 13,
+                  outline: 'none',
+                }}
+              />
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+              <button
+                type="button"
+                className="m3-btn-outlined"
+                onClick={() => setIsAddingReminder(false)}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="m3-btn-filled"
+                onClick={handleCreateReminder}
+              >
+                Save Reminder
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div style={{ marginTop: 14 }}>
+            <button
+              type="button"
+              className="m3-btn-tonal"
+              onClick={() => setIsAddingReminder(true)}
+            >
+              <span className="material-symbols-rounded" style={{ fontSize: 18 }}>
+                add_alarm
+              </span>
+              Add Reminder
+            </button>
+          </div>
+        )}
+      </div>
+
+      {/* Personal Access Tokens (PATs) for Mobile App & Wearable Sync */}
+      <div className="m3-card">
+        <h3 style={{ margin: '0 0 6px 0', fontSize: 17, fontWeight: 700 }}>
+          Personal Access Tokens (API Keys)
+        </h3>
+        <p
+          style={{
+            margin: '0 0 14px 0',
+            fontSize: 13,
+            color: 'var(--md-sys-color-on-surface-variant)',
+          }}
+        >
+          Generate tokens (`hp_pat_...`) for the Android App or wearable streams.
+        </p>
+
+        {createdRawToken && (
+          <div
+            style={{
+              padding: 12,
+              borderRadius: 12,
+              background: 'rgba(102, 187, 106, 0.14)',
+              border: '1px solid rgba(102, 187, 106, 0.4)',
+              marginBottom: 14,
+              fontSize: 13,
+              wordBreak: 'break-all',
+            }}
+          >
+            <strong>Copy your new token now (shown once):</strong>
+            <div
+              style={{
+                marginTop: 6,
+                fontFamily: 'monospace',
+                padding: '8px 10px',
+                background: 'rgba(0,0,0,0.3)',
+                borderRadius: 8,
+              }}
+            >
+              {createdRawToken}
+            </div>
+          </div>
+        )}
+
+        {tokenStatus && (
+          <div
+            style={{
+              marginBottom: 10,
+              fontSize: 12,
+              color: 'var(--md-sys-color-primary)',
+            }}
+          >
+            {tokenStatus}
+          </div>
+        )}
+
+        <div
+          style={{
+            display: 'flex',
+            flexWrap: 'wrap',
+            gap: 10,
+            marginBottom: 14,
+          }}
+        >
+          <input
+            type="text"
+            value={tokenName}
+            onChange={(e) => setTokenName(e.target.value)}
+            placeholder="Token label (e.g. Pixel 8 Pro, WatchApp)..."
+            style={{
+              flex: 1,
+              minWidth: 200,
+              padding: '9px 14px',
+              borderRadius: 10,
+              border: '1px solid rgba(255,255,255,0.12)',
+              background: 'var(--md-sys-color-surface)',
+              color: 'var(--md-sys-color-on-surface)',
+              fontSize: 13,
+              outline: 'none',
+            }}
+          />
+          <button
+            type="button"
+            className="m3-btn-tonal"
+            onClick={handleCreateToken}
+          >
+            <span className="material-symbols-rounded" style={{ fontSize: 18 }}>
+              key
+            </span>
+            Generate Token
+          </button>
+        </div>
+
+        {tokens.length > 0 && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            {tokens.map((tok) => (
+              <div
+                key={tok.id}
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  padding: '10px 14px',
+                  borderRadius: 12,
+                  background: 'var(--md-sys-color-surface)',
+                }}
+              >
+                <div>
+                  <div style={{ fontWeight: 600, fontSize: 14 }}>{tok.name}</div>
+                  <div
+                    style={{
+                      fontSize: 12,
+                      color: 'var(--md-sys-color-outline)',
+                      fontFamily: 'monospace',
+                    }}
+                  >
+                    {tok.token_prefix}...
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className="m3-icon-btn"
+                  onClick={() => handleRevokeToken(tok.id)}
+                  style={{ color: 'var(--md-sys-color-error)' }}
+                  title="Revoke Token"
+                >
+                  <span
+                    className="material-symbols-rounded"
+                    style={{ fontSize: 18 }}
+                  >
+                    delete
+                  </span>
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* Backup & Restore */}
+      <div className="m3-card">
+        <h3 style={{ margin: '0 0 8px 0', fontSize: 17, fontWeight: 700 }}>
+          JSON Backup &amp; Restore
+        </h3>
+        <p
+          style={{
+            margin: '0 0 14px 0',
+            fontSize: 13,
+            color: 'var(--md-sys-color-on-surface-variant)',
+          }}
+        >
+          Compatible with the HealthPlatform Android App backup format.
+        </p>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12 }}>
+          <button
+            type="button"
+            className="m3-btn-filled"
+            onClick={handleExportBackup}
+          >
+            <span className="material-symbols-rounded" style={{ fontSize: 18 }}>
+              download
+            </span>
+            Export Backup (.json)
+          </button>
+          <label className="m3-btn-outlined" style={{ cursor: 'pointer' }}>
+            <span className="material-symbols-rounded" style={{ fontSize: 18 }}>
+              upload_file
+            </span>
+            Import Backup (.json)
+            <input
+              type="file"
+              accept="application/json"
+              style={{ display: 'none' }}
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (file) handleImportBackup(file);
+              }}
+            />
+          </label>
+          {backupStatus && (
+            <p
+              style={{
+                width: '100%',
+                margin: '8px 0 0 0',
+                fontSize: 13,
+                fontWeight: 600,
+                color: backupStatus.startsWith('Error')
+                  ? 'var(--md-sys-color-error)'
+                  : 'var(--md-sys-color-primary)',
+              }}
+            >
+              {backupStatus}
+            </p>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};
