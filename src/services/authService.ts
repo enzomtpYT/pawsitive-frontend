@@ -326,7 +326,7 @@ export const AuthService = {
   async createApiToken(
     name: string,
     scopes: string[],
-    expiresInDays: number | null = 365,
+    expiresInDays: number | null = 30,
   ): Promise<ApiTokenInfo> {
     const token = this.getAccessToken();
     if (!token) throw new Error('Not authenticated');
@@ -343,17 +343,54 @@ export const AuthService = {
       }),
     });
     if (!res.ok) {
-      throw new Error(`Failed to create API token (${res.status})`);
+      const errBody = await res.json().catch(() => ({}));
+      throw new Error(
+        (errBody as { detail?: string }).detail ||
+          `Failed to create API token (${res.status})`,
+      );
     }
     return (await res.json()) as ApiTokenInfo;
   },
 
   async revokeApiToken(tokenId: string): Promise<void> {
     const token = this.getAccessToken();
-    if (!token) return;
-    await fetch(`${this.getBackendUrl()}/auth/tokens/${tokenId}`, {
+    if (!token) throw new Error('Not authenticated');
+    const res = await fetch(`${this.getBackendUrl()}/auth/tokens/${tokenId}`, {
       method: 'DELETE',
       headers: { Authorization: `Bearer ${token}` },
     });
+    if (!res.ok) {
+      const errBody = await res.json().catch(() => ({}));
+      throw new Error(
+        (errBody as { detail?: string }).detail ||
+          `Failed to delete API token (${res.status})`,
+      );
+    }
+  },
+
+  async refreshApiToken(
+    tokenId: string,
+    expiresInDays?: number | null,
+  ): Promise<ApiTokenInfo> {
+    const token = this.getAccessToken();
+    if (!token) throw new Error('Not authenticated');
+    const res = await fetch(`${this.getBackendUrl()}/auth/tokens/${tokenId}/refresh`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({
+        expires_in_days: expiresInDays !== undefined ? expiresInDays : null,
+      }),
+    });
+    if (!res.ok) {
+      const errBody = await res.json().catch(() => ({}));
+      throw new Error(
+        (errBody as { detail?: string }).detail ||
+          `Failed to refresh API token (${res.status})`,
+      );
+    }
+    return (await res.json()) as ApiTokenInfo;
   },
 };

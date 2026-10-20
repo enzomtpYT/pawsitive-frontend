@@ -186,6 +186,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   // Personal Access Tokens (PATs)
   const [tokens, setTokens] = useState<ApiTokenInfo[]>([]);
   const [tokenName, setTokenName] = useState('');
+  const [tokenExpiryPreset, setTokenExpiryPreset] = useState<string>('30');
+  const [tokenCustomDays, setTokenCustomDays] = useState<number>(60);
+  const [refreshingTokenId, setRefreshingTokenId] = useState<string | null>(null);
+  const [deletingTokenId, setDeletingTokenId] = useState<string | null>(null);
   const [selectedScopes, setSelectedScopes] = useState<string[]>([
     'sync:read',
     'sync:write',
@@ -402,10 +406,19 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     }
     try {
       setTokenStatus('Creating token...');
+      let expiresInDays: number | null = null;
+      if (tokenExpiryPreset === 'custom') {
+        expiresInDays = Math.max(1, Math.min(3650, tokenCustomDays || 30));
+      } else if (tokenExpiryPreset === 'none') {
+        expiresInDays = null;
+      } else {
+        expiresInDays = parseInt(tokenExpiryPreset, 10) || 30;
+      }
+
       const created = await AuthService.createApiToken(
         tokenName.trim(),
         selectedScopes,
-        365,
+        expiresInDays,
       );
       setCreatedRawToken(created.raw_token || null);
       setTokenName('');
@@ -421,9 +434,39 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   };
 
   const handleRevokeToken = async (id: string) => {
-    await AuthService.revokeApiToken(id);
-    const updated = await AuthService.listApiTokens();
-    setTokens(updated);
+    try {
+      setDeletingTokenId(id);
+      setTokenStatus('Deleting token...');
+      await AuthService.revokeApiToken(id);
+      const updated = await AuthService.listApiTokens();
+      setTokens(updated);
+      setTokenStatus('Token deleted successfully.');
+      setTimeout(() => setTokenStatus(null), 3000);
+    } catch (err) {
+      setTokenStatus(
+        err instanceof Error ? err.message : 'Failed to delete token',
+      );
+    } finally {
+      setDeletingTokenId(null);
+    }
+  };
+
+  const handleRefreshToken = async (id: string) => {
+    try {
+      setRefreshingTokenId(id);
+      setTokenStatus('Refreshing token...');
+      const refreshed = await AuthService.refreshApiToken(id);
+      setCreatedRawToken(refreshed.raw_token || null);
+      const updated = await AuthService.listApiTokens();
+      setTokens(updated);
+      setTokenStatus('Token refreshed successfully. Copy the new secret above.');
+    } catch (err) {
+      setTokenStatus(
+        err instanceof Error ? err.message : 'Failed to refresh token',
+      );
+    } finally {
+      setRefreshingTokenId(null);
+    }
   };
 
   const handleExportBackup = async () => {
@@ -1823,6 +1866,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             flexWrap: 'wrap',
             gap: 10,
             marginBottom: 14,
+            alignItems: 'center',
           }}
         >
           <input
@@ -1831,8 +1875,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             onChange={(e) => setTokenName(e.target.value)}
             placeholder="Token label (e.g. Pixel 8 Pro, WatchApp)..."
             style={{
-              flex: 1,
-              minWidth: 200,
+              flex: 2,
+              minWidth: 180,
               padding: '9px 14px',
               borderRadius: 10,
               border: '1px solid rgba(255,255,255,0.12)',
@@ -1842,6 +1886,52 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               outline: 'none',
             }}
           />
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            <span style={{ fontSize: 12, color: 'var(--md-sys-color-outline)' }}>
+              Expiry:
+            </span>
+            <select
+              value={tokenExpiryPreset}
+              onChange={(e) => setTokenExpiryPreset(e.target.value)}
+              style={{
+                padding: '9px 10px',
+                borderRadius: 10,
+                border: '1px solid rgba(255,255,255,0.12)',
+                background: 'var(--md-sys-color-surface)',
+                color: 'var(--md-sys-color-on-surface)',
+                fontSize: 13,
+                outline: 'none',
+              }}
+            >
+              <option value="7">7 days</option>
+              <option value="30">30 days (default)</option>
+              <option value="90">90 days</option>
+              <option value="365">1 year (365d)</option>
+              <option value="custom">Custom days...</option>
+              <option value="none">No Expiry</option>
+            </select>
+            {tokenExpiryPreset === 'custom' && (
+              <input
+                type="number"
+                min={1}
+                max={3650}
+                value={tokenCustomDays}
+                onChange={(e) =>
+                  setTokenCustomDays(Math.max(1, parseInt(e.target.value, 10) || 1))
+                }
+                style={{
+                  width: 70,
+                  padding: '9px 8px',
+                  borderRadius: 10,
+                  border: '1px solid rgba(255,255,255,0.12)',
+                  background: 'var(--md-sys-color-surface)',
+                  color: 'var(--md-sys-color-on-surface)',
+                  fontSize: 13,
+                  outline: 'none',
+                }}
+              />
+            )}
+          </div>
           <button
             type="button"
             className="m3-btn-tonal"
@@ -1856,69 +1946,143 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
         {tokens.length > 0 && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-            {tokens.map((tok) => (
-              <div
-                key={tok.id}
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  padding: '10px 14px',
-                  borderRadius: 12,
-                  background: 'var(--md-sys-color-surface)',
-                }}
-              >
-                <div>
-                  <div style={{ fontWeight: 600, fontSize: 14 }}>{tok.name}</div>
-                  <div
-                    style={{
-                      fontSize: 12,
-                      color: 'var(--md-sys-color-outline)',
-                      fontFamily: 'monospace',
-                    }}
-                  >
-                    {tok.token_prefix}...
-                  </div>
-                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginTop: 4 }}>
-                    {(tok.scopes && tok.scopes.length > 0 ? tok.scopes : ['*']).map((s) => (
-                      <span
-                        key={s}
-                        style={{
-                          display: 'inline-block',
-                          padding: '1px 7px',
-                          borderRadius: 999,
-                          border: '1px solid rgba(255,255,255,0.12)',
-                          background: s === '*' ? 'rgba(239, 83, 80, 0.14)' : 'transparent',
-                          color:
-                            s === '*'
+            {tokens.map((tok) => {
+              const now = Date.now();
+              const hasExpiry = tok.expires_at !== null && tok.expires_at !== undefined;
+              const isExpired = hasExpiry && (tok.expires_at as number) <= now;
+              const daysLeft = hasExpiry
+                ? Math.ceil(((tok.expires_at as number) - now) / (86400 * 1000))
+                : null;
+              const expiryDateStr = hasExpiry
+                ? new Date(tok.expires_at as number).toLocaleDateString()
+                : null;
+
+              return (
+                <div
+                  key={tok.id}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    padding: '10px 14px',
+                    borderRadius: 12,
+                    background: 'var(--md-sys-color-surface)',
+                    opacity: isExpired ? 0.75 : 1,
+                  }}
+                >
+                  <div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                      <span style={{ fontWeight: 600, fontSize: 14 }}>{tok.name}</span>
+                      {hasExpiry ? (
+                        <span
+                          style={{
+                            display: 'inline-block',
+                            padding: '1px 7px',
+                            borderRadius: 999,
+                            fontSize: 10,
+                            fontWeight: 600,
+                            border: '1px solid rgba(255,255,255,0.12)',
+                            background: isExpired
+                              ? 'rgba(239, 83, 80, 0.16)'
+                              : daysLeft !== null && daysLeft <= 7
+                                ? 'rgba(251, 140, 0, 0.16)'
+                                : 'transparent',
+                            color: isExpired
                               ? 'var(--md-sys-color-error)'
-                              : 'var(--md-sys-color-outline)',
-                          fontSize: 10,
-                          fontFamily: 'monospace',
-                          fontWeight: 600,
-                        }}
+                              : daysLeft !== null && daysLeft <= 7
+                                ? '#FB8C00'
+                                : 'var(--md-sys-color-outline)',
+                          }}
+                        >
+                          {isExpired
+                            ? `Expired (${expiryDateStr})`
+                            : `Expires in ${daysLeft}d (${expiryDateStr})`}
+                        </span>
+                      ) : (
+                        <span
+                          style={{
+                            display: 'inline-block',
+                            padding: '1px 7px',
+                            borderRadius: 999,
+                            fontSize: 10,
+                            fontWeight: 600,
+                            color: 'var(--md-sys-color-outline)',
+                            border: '1px solid rgba(255,255,255,0.12)',
+                          }}
+                        >
+                          No expiry
+                        </span>
+                      )}
+                    </div>
+                    <div
+                      style={{
+                        fontSize: 12,
+                        color: 'var(--md-sys-color-outline)',
+                        fontFamily: 'monospace',
+                        marginTop: 2,
+                      }}
+                    >
+                      {tok.token_prefix}...
+                    </div>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginTop: 4 }}>
+                      {(tok.scopes && tok.scopes.length > 0 ? tok.scopes : ['*']).map((s) => (
+                        <span
+                          key={s}
+                          style={{
+                            display: 'inline-block',
+                            padding: '1px 7px',
+                            borderRadius: 999,
+                            border: '1px solid rgba(255,255,255,0.12)',
+                            background: s === '*' ? 'rgba(239, 83, 80, 0.14)' : 'transparent',
+                            color:
+                              s === '*'
+                                ? 'var(--md-sys-color-error)'
+                                : 'var(--md-sys-color-outline)',
+                            fontSize: 10,
+                            fontFamily: 'monospace',
+                            fontWeight: 600,
+                          }}
+                        >
+                          {s === '*' ? 'FULL ACCESS' : s}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                    <button
+                      type="button"
+                      className="m3-icon-btn"
+                      onClick={() => handleRefreshToken(tok.id)}
+                      disabled={refreshingTokenId === tok.id || deletingTokenId === tok.id}
+                      style={{ color: 'var(--md-sys-color-primary)' }}
+                      title="Refresh / Rotate Token (Roll secret & extend expiry)"
+                    >
+                      <span
+                        className="material-symbols-rounded"
+                        style={{ fontSize: 18 }}
                       >
-                        {s === '*' ? 'FULL ACCESS' : s}
+                        {refreshingTokenId === tok.id ? 'hourglass_top' : 'sync'}
                       </span>
-                    ))}
+                    </button>
+                    <button
+                      type="button"
+                      className="m3-icon-btn"
+                      onClick={() => handleRevokeToken(tok.id)}
+                      disabled={deletingTokenId === tok.id || refreshingTokenId === tok.id}
+                      style={{ color: 'var(--md-sys-color-error)' }}
+                      title="Delete Token"
+                    >
+                      <span
+                        className="material-symbols-rounded"
+                        style={{ fontSize: 18 }}
+                      >
+                        {deletingTokenId === tok.id ? 'hourglass_top' : 'delete'}
+                      </span>
+                    </button>
                   </div>
                 </div>
-                <button
-                  type="button"
-                  className="m3-icon-btn"
-                  onClick={() => handleRevokeToken(tok.id)}
-                  style={{ color: 'var(--md-sys-color-error)' }}
-                  title="Revoke Token"
-                >
-                  <span
-                    className="material-symbols-rounded"
-                    style={{ fontSize: 18 }}
-                  >
-                    delete
-                  </span>
-                </button>
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </div>
