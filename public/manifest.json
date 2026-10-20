@@ -1,0 +1,28 @@
+{
+  "name": "Pawsitive - Daily Mood & Habits",
+  "short_name": "Pawsitive",
+  "description": "Local-first daily mood, emotions, habits tracker with cloud synchronization",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#121316",
+  "theme_color": "#e8def8",
+  "icons": [
+    {
+      "src": "/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/pawsitive_icon.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    }
+  ]
+}

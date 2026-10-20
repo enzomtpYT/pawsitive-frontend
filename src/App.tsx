@@ -185,6 +185,10 @@ export const App: React.FC = () => {
         setSelectedDate(todayStr);
         setDrawerOpen(true);
       },
+      async (dateKey) => {
+        const entry = await LocalDatabase.getEntryByDate(dateKey);
+        return !!entry;
+      },
     );
     return () => {
       stopScheduler();

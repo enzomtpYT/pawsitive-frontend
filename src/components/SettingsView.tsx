@@ -16,7 +16,7 @@ import {
 } from '../theme/palettes';
 import { AuthService } from '../services/authService';
 import { LocalDatabase } from '../db/localDatabase';
-import { NotificationServiceInstance } from '../services/notificationService';
+import { NotificationServiceInstance, ExtendedNotificationPermission } from '../services/notificationService';
 
 interface SettingsViewProps {
   user: UserProfile;
@@ -84,7 +84,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [newTagName, setNewTagName] = useState<string>('');
 
   // Daily Reminders & Browser Notifications
-  const [notifPermission, setNotifPermission] = useState<NotificationPermission>(() =>
+  const [notifPermission, setNotifPermission] = useState<ExtendedNotificationPermission>(() =>
     NotificationServiceInstance.getPermission(),
   );
   const [newReminderTime, setNewReminderTime] = useState('20:00');
@@ -123,6 +123,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     };
     await onSaveReminder(newRem);
     setIsAddingReminder(false);
+
+    // F4: If the user is creating their first reminder but never granted
+    // notification permission, ask right away — this is the natural moment.
+    if (NotificationServiceInstance.getPermission() === 'default') {
+      await handleRequestNotifPermission();
+    }
   };
 
   const handleStartEditCat = (cat: TagCategory) => {
@@ -178,9 +184,73 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   // Personal Access Tokens (PATs)
   const [tokens, setTokens] = useState<ApiTokenInfo[]>([]);
   const [tokenName, setTokenName] = useState('');
+  const [selectedScopes, setSelectedScopes] = useState<string[]>([
+    'sync:read',
+    'sync:write',
+  ]);
   const [createdRawToken, setCreatedRawToken] = useState<string | null>(null);
   const [tokenStatus, setTokenStatus] = useState<string | null>(null);
   const [backupStatus, setBackupStatus] = useState<string | null>(null);
+
+  // Fine-grained token scopes, grouped for the creation UI.
+  // Order matters: rendered top-to-bottom in the PAT card.
+  const TOKEN_SCOPE_GROUPS: { group: string; scopes: { id: string; label: string }[] }[] = [
+    {
+      group: 'Wearable Telemetry',
+      scopes: [
+        { id: 'heart_rate:read', label: 'Heart rate · read (live stream & latest)' },
+        { id: 'heart_rate:write', label: 'Heart rate · write (ingest)' },
+      ],
+    },
+    {
+      group: 'Journal & Sync',
+      scopes: [
+        { id: 'sync:read', label: 'Journal · read entries, tags, palettes' },
+        { id: 'sync:write', label: 'Journal · push entries & taxonomy' },
+      ],
+    },
+    {
+      group: 'Media & Backups',
+      scopes: [
+        { id: 'media:read', label: 'Photos · read' },
+        { id: 'media:write', label: 'Photos · upload' },
+        { id: 'backup:read', label: 'Backups · export' },
+        { id: 'backup:write', label: 'Backups · import' },
+      ],
+    },
+    {
+      group: 'Settings & Profile',
+      scopes: [
+        { id: 'settings:read', label: 'Settings · read' },
+        { id: 'settings:write', label: 'Settings · write' },
+        { id: 'profile:read', label: 'Profile · read' },
+      ],
+    },
+    {
+      group: 'MCP (agent access)',
+      scopes: [
+        { id: 'mcp:read', label: 'MCP · read health data' },
+        { id: 'mcp:write', label: 'MCP · write health data' },
+      ],
+    },
+    {
+      group: 'Administration',
+      scopes: [
+        { id: 'tokens:manage', label: 'Tokens · create & revoke' },
+        { id: '*', label: 'Full access (all scopes)' },
+      ],
+    },
+  ];
+
+  const handleToggleScope = (scopeId: string) => {
+    setSelectedScopes((prev) => {
+      if (scopeId === '*') return prev.includes('*') ? [] : ['*'];
+      const withoutStar = prev.filter((s) => s !== '*');
+      return withoutStar.includes(scopeId)
+        ? withoutStar.filter((s) => s !== scopeId)
+        : [...withoutStar, scopeId];
+    });
+  };
 
   useEffect(() => {
     AuthService.listApiTokens().then(setTokens).catch(() => {});
@@ -229,15 +299,20 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   const handleCreateToken = async () => {
     if (!tokenName.trim()) return;
+    if (selectedScopes.length === 0) {
+      setTokenStatus('Select at least one scope for the token.');
+      return;
+    }
     try {
       setTokenStatus('Creating token...');
       const created = await AuthService.createApiToken(
         tokenName.trim(),
-        ['sync:read', 'sync:write', 'heart_rate:read', 'heart_rate:write'],
+        selectedScopes,
         365,
       );
       setCreatedRawToken(created.raw_token || null);
       setTokenName('');
+      setSelectedScopes(['sync:read', 'sync:write']);
       setTokenStatus(null);
       const updated = await AuthService.listApiTokens();
       setTokens(updated);
@@ -1076,6 +1151,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </>
             ) : notifPermission === 'denied' ? (
               <span
+                title="Your browser has blocked notifications for this site. Click the lock icon in the address bar to allow them, then reload."
                 style={{
                   display: 'inline-flex',
                   alignItems: 'center',
@@ -1086,12 +1162,34 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   color: 'var(--md-sys-color-error)',
                   fontSize: 12,
                   fontWeight: 700,
+                  cursor: 'help',
                 }}
               >
                 <span className="material-symbols-rounded" style={{ fontSize: 16 }}>
                   notifications_off
                 </span>
                 Blocked in Browser
+              </span>
+            ) : notifPermission === 'unsupported' ? (
+              <span
+                title="This browser (or context) cannot display notifications. On iOS/iPadOS, install Pawsitive as a home-screen app first."
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 6,
+                  padding: '6px 12px',
+                  borderRadius: 8,
+                  background: 'rgba(255, 179, 0, 0.15)',
+                  color: 'var(--md-sys-color-on-surface-variant)',
+                  fontSize: 12,
+                  fontWeight: 700,
+                  cursor: 'help',
+                }}
+              >
+                <span className="material-symbols-rounded" style={{ fontSize: 16 }}>
+                  notifications_paused
+                </span>
+                Not Supported Here
               </span>
             ) : (
               <button
@@ -1293,8 +1391,79 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             color: 'var(--md-sys-color-on-surface-variant)',
           }}
         >
-          Generate tokens (`hp_pat_...`) for the Android App or wearable streams.
+          Generate scoped personal access tokens (`paw_pat_...`) for the Android App, wearable
+          streams, or MCP agents. Grant only the scopes each client needs — tokens can read but
+          never exceed your account.
         </p>
+
+        {/* Fine-grained scope picker */}
+        <div
+          style={{
+            margin: '0 0 14px 0',
+            padding: 12,
+            borderRadius: 12,
+            border: '1px solid rgba(255,255,255,0.10)',
+            background: 'var(--md-sys-color-surface)',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 8,
+          }}
+        >
+          <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--md-sys-color-on-surface)' }}>
+            Token Scopes ({selectedScopes.length === 0 ? 'none selected' : selectedScopes.includes('*') ? 'full access' : selectedScopes.length})
+          </div>
+          {TOKEN_SCOPE_GROUPS.map((group) => (
+            <div key={group.group}>
+              <div
+                style={{
+                  fontSize: 11,
+                  fontWeight: 700,
+                  textTransform: 'uppercase',
+                  letterSpacing: 0.5,
+                  color: 'var(--md-sys-color-outline)',
+                  margin: '2px 0',
+                }}
+              >
+                {group.group}
+              </div>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                {group.scopes.map((scope) => {
+                  const checked = selectedScopes.includes(scope.id);
+                  return (
+                    <label
+                      key={scope.id}
+                      title={scope.label}
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 5,
+                        padding: '4px 10px',
+                        borderRadius: 999,
+                        border: `1px solid ${checked ? 'var(--md-sys-color-primary)' : 'rgba(255,255,255,0.12)'}`,
+                        background: checked ? 'rgba(25, 118, 210, 0.18)' : 'transparent',
+                        color: checked
+                          ? 'var(--md-sys-color-primary)'
+                          : 'var(--md-sys-color-on-surface-variant)',
+                        fontSize: 11,
+                        fontWeight: checked ? 700 : 500,
+                        cursor: 'pointer',
+                        userSelect: 'none',
+                      }}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() => handleToggleScope(scope.id)}
+                        style={{ accentColor: 'var(--md-sys-color-primary)', margin: 0 }}
+                      />
+                      {scope.id}
+                    </label>
+                  );
+                })}
+              </div>
+            </div>
+          ))}
+        </div>
 
         {createdRawToken && (
           <div
@@ -1396,6 +1565,29 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     }}
                   >
                     {tok.token_prefix}...
+                  </div>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginTop: 4 }}>
+                    {(tok.scopes && tok.scopes.length > 0 ? tok.scopes : ['*']).map((s) => (
+                      <span
+                        key={s}
+                        style={{
+                          display: 'inline-block',
+                          padding: '1px 7px',
+                          borderRadius: 999,
+                          border: '1px solid rgba(255,255,255,0.12)',
+                          background: s === '*' ? 'rgba(239, 83, 80, 0.14)' : 'transparent',
+                          color:
+                            s === '*'
+                              ? 'var(--md-sys-color-error)'
+                              : 'var(--md-sys-color-outline)',
+                          fontSize: 10,
+                          fontFamily: 'monospace',
+                          fontWeight: 600,
+                        }}
+                      >
+                        {s === '*' ? 'FULL ACCESS' : s}
+                      </span>
+                    ))}
                   </div>
                 </div>
                 <button
