@@ -59,6 +59,7 @@ class NotificationService {
     getReminders: () => Promise<Reminder[]>,
     onOpenToday: () => void,
     hasEntryForDate?: (dateKey: string) => Promise<boolean>,
+    onNudgeFired?: (dateKey: string) => void,
   ): () => void {
     if (this.schedulerInterval !== null) {
       window.clearInterval(this.schedulerInterval);
@@ -106,6 +107,7 @@ class NotificationService {
                 notif.close();
               };
             }
+            onNudgeFired?.(yKey);
           }
         }
       }

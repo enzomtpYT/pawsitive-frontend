@@ -7,6 +7,10 @@ import {
   UserSettings,
 } from '../types/models';
 import { AuthService } from './authService';
+import { E2eeService } from './e2eeService';
+
+/** Margin (ms) rewound past the oldest blocked encrypted row when the vault is locked. */
+const SYNC_CURSOR_MARGIN = 70_000;
 
 export interface SyncStatusResult {
   success: boolean;
@@ -73,8 +77,17 @@ export const SyncService = {
 
       let pushedEntriesCount = 0;
 
+      // E2EE vault: when active, journal pushes go out as ciphertext-only
+      // placeholders; while the vault exists but is locked, journal pushes with
+      // plaintext content are withheld rather than leaking to the server.
+      const vaultActive = E2eeService.status !== 'off';
+      const outboundEntries =
+        vaultActive && !E2eeService.isUnlocked ? [] : vaultActive
+          ? await Promise.all(unsyncedEntries.map((e) => E2eeService.encryptEntry(e)))
+          : unsyncedEntries;
+
       const hasDirtyRecords =
-        unsyncedEntries.length > 0 ||
+        outboundEntries.length > 0 ||
         unsyncedCategories.length > 0 ||
         unsyncedTags.length > 0 ||
         unsyncedPalettes.length > 0 ||
@@ -89,25 +102,31 @@ export const SyncService = {
           sort_order: c.sort_order ?? 0,
         }));
 
-        // Map reminders time "HH:mm" to hour & minute
-        const mappedReminders = unsyncedReminders.map((r) => {
-          const [h, m] = (r.time || '20:00').split(':').map((n) => parseInt(n, 10) || 0);
-          return {
-            id: r.id,
-            hour: h,
-            minute: m,
-            message: r.body || r.title || 'How was your day today?',
-            is_enabled: r.is_enabled,
-            updated_at: r.updated_at,
-            is_deleted: r.is_deleted,
-          };
-        });
+        // Map reminders time "HH:mm" to hour & minute (message encrypted under E2EE)
+        const mappedReminders = await Promise.all(
+          unsyncedReminders.map(async (r) => {
+            const [h, m] = (r.time || '20:00').split(':').map((n) => parseInt(n, 10) || 0);
+            const text = r.body || r.title || 'How was your day today?';
+            return {
+              id: r.id,
+              hour: h,
+              minute: m,
+              message:
+                vaultActive && E2eeService.isUnlocked
+                  ? await E2eeService.encryptReminderMessage(text)
+                  : text,
+              is_enabled: r.is_enabled,
+              updated_at: r.updated_at,
+              is_deleted: r.is_deleted,
+            };
+          }),
+        );
 
         const pushRes = await fetch(`${baseUrl}/sync/push`, {
           method: 'POST',
           headers,
           body: JSON.stringify({
-            entries: unsyncedEntries,
+            entries: vaultActive && !E2eeService.isUnlocked ? [] : outboundEntries,
             categories: mappedCategories,
             custom_tags: unsyncedTags,
             custom_palettes: unsyncedPalettes,
@@ -120,9 +139,9 @@ export const SyncService = {
           const errDetail = await pushRes.text().catch(() => '');
           throw new Error(`Push failed with HTTP ${pushRes.status}: ${errDetail}`);
         }
-        pushedEntriesCount = unsyncedEntries.length;
+        pushedEntriesCount = outboundEntries.length;
         await LocalDatabase.markPushedSynced({
-          entryDates: unsyncedEntries.map((e) => e.date),
+          entryDates: outboundEntries.map((e) => e.date),
           categoryIds: unsyncedCategories.map((c) => c.id),
           tagIds: unsyncedTags.map((t) => t.id),
           paletteIds: unsyncedPalettes.map((p) => p.id),
@@ -162,24 +181,72 @@ export const SyncService = {
       };
 
       let pulledEntriesCount = 0;
+      const blockedEncrypted: DayEntry[] = [];
       for (const entry of pullData.entries ?? []) {
+        if (entry.is_encrypted && entry.payload) {
+          if (!E2eeService.isUnlocked) {
+            blockedEncrypted.push(entry);
+            continue; // Vault locked: leave local plaintext untouched
+          }
+          try {
+            const decryptedJournal = await E2eeService.decryptPayload<{
+              score: number;
+              scores: number[];
+              palette_id?: string;
+              notes: string | null;
+              tags: string[];
+              emotions: string[];
+              habits: Record<string, number>;
+              images: string[];
+            }>(entry.payload);
+            const { is_encrypted: _enc, payload: _payload, ...meta } = entry;
+            const applied = await LocalDatabase.upsertSyncedEntry({
+              ...meta,
+              score: decryptedJournal.score,
+              scores: decryptedJournal.scores,
+              palette_id: decryptedJournal.palette_id ?? 'classic',
+              notes: decryptedJournal.notes,
+              tags: decryptedJournal.tags,
+              emotions: decryptedJournal.emotions,
+              habits: decryptedJournal.habits,
+              images: decryptedJournal.images,
+            });
+            if (applied) pulledEntriesCount++;
+          } catch {
+            blockedEncrypted.push(entry);
+          }
+          continue;
+        }
         const applied = await LocalDatabase.upsertSyncedEntry(entry);
         if (applied) pulledEntriesCount++;
       }
 
       // Self-healing check: if the server has fewer active entries than local IndexedDB,
       // push the full local entry history so a new or wiped server receives everything.
-      if (!forceFullPull && typeof pullData.total_server_entries === 'number') {
+      // Skipped while the vault is locked: a plaintext full-push would be dropped by
+      // the server policy anyway and just churn the wire.
+      if (
+        !forceFullPull &&
+        E2eeService.isUnlocked &&
+        typeof pullData.total_server_entries === 'number'
+      ) {
         const activeLocalEntries = await LocalDatabase.getAllEntries(false);
         if (activeLocalEntries.length > pullData.total_server_entries) {
           const allLocalWithDeleted = await LocalDatabase.getAllEntries(true);
+          // Under E2EE the heal must also ship ciphertext-only rows or the
+          // server-side plaintext-drop policy would silently discard them.
+          const healOutbound = E2eeService.status !== 'off' && E2eeService.isUnlocked
+            ? await Promise.all(
+                allLocalWithDeleted.map((e) => E2eeService.encryptEntry(e)),
+              )
+            : allLocalWithDeleted;
           const healRes = await fetch(`${baseUrl}/sync/push`, {
             method: 'POST',
             headers,
-            body: JSON.stringify({ entries: allLocalWithDeleted }),
+            body: JSON.stringify({ entries: healOutbound }),
           });
           if (healRes.ok) {
-            pushedEntriesCount += allLocalWithDeleted.length;
+            pushedEntriesCount += healOutbound.length;
             await LocalDatabase.markPushedSynced({
               entryDates: allLocalWithDeleted.map((e) => e.date),
             });
@@ -205,10 +272,22 @@ export const SyncService = {
 
       for (const rem of pullData.reminders ?? []) {
         const timeStr = `${String(rem.hour).padStart(2, '0')}:${String(rem.minute).padStart(2, '0')}`;
+        const encrypted = E2eeService.status !== 'off' && rem.message.startsWith(E2eeService.payloadPrefix());
+        if (encrypted && !E2eeService.isUnlocked) {
+          continue; // Vault locked: keep the pre-existing local reminder untouched
+        }
+        let bodyText = rem.message;
+        if (encrypted) {
+          try {
+            bodyText = await E2eeService.decryptReminderMessage(rem.message);
+          } catch {
+            continue;
+          }
+        }
         await LocalDatabase.upsertSyncedReminder({
           id: rem.id,
           title: 'Daily Reminder',
-          body: rem.message,
+          body: bodyText,
           time: timeStr,
           days: [1, 2, 3, 4, 5, 6, 7],
           is_enabled: rem.is_enabled,
@@ -224,7 +303,14 @@ export const SyncService = {
       }
 
       const serverTs = pullData.server_timestamp || Date.now();
-      await LocalDatabase.setLastSyncTimestamp(serverTs);
+      if (blockedEncrypted.length > 0) {
+        // Vault locked but encrypted rows arrived: rewind the cursor to before the
+        // oldest blocked row so they are re-pulled (and decrypted) after unlock.
+        const oldest = Math.min(...blockedEncrypted.map((e) => e.updated_at));
+        await LocalDatabase.setLastSyncTimestamp(Math.max(0, oldest - SYNC_CURSOR_MARGIN));
+      } else {
+        await LocalDatabase.setLastSyncTimestamp(serverTs);
+      }
 
       return {
         success: true,
@@ -241,6 +327,30 @@ export const SyncService = {
         error: err instanceof Error ? err.message : 'Sync failed',
       };
     }
+  },
+
+  /**
+   * User-triggered E2EE enable: creates the vault (passphrase + device + kit),
+   * then re-pushes the entire journal so every server row becomes ciphertext-only.
+   * Interrupted migrations are safe: the vault state itself gates server policy.
+   */
+  async enableJournalEncryption(passphrase: string): Promise<void> {
+    await E2eeService.createVault(passphrase);
+    await LocalDatabase.markEntriesUnsynced();
+    await this.syncAll(true);
+  },
+
+  /**
+   * User-triggered E2EE disable: lifts the server plaintext-drop policy first,
+   * re-pushes the whole journal as plaintext, then tears the vault down.
+   */
+  async disableJournalEncryption(): Promise<void> {
+    await E2eeService.pushSlots([
+      { slot: 'state', wrap_type: 'state', data: { enabled: false } },
+    ]);
+    await LocalDatabase.markEntriesUnsynced();
+    await this.syncAll(true);
+    await E2eeService.teardownVault();
   },
 
   /**
@@ -387,18 +497,39 @@ export const SyncService = {
     }
 
     const entries = (parsed.entries as DayEntry[] | undefined) ?? [];
+    const hasEncryptedEntries = entries.some((e) => e?.is_encrypted && e?.payload);
+    if (hasEncryptedEntries && !E2eeService.isUnlocked) {
+      throw new Error('Unlock the E2EE vault before importing an encrypted backup.');
+    }
     let count = 0;
     for (const rawEntry of entries) {
       if (rawEntry && rawEntry.date) {
+        const journal: {
+          score?: number;
+          scores?: number[];
+          palette_id?: string;
+          notes?: string | null;
+          tags?: string[];
+          emotions?: string[];
+          habits?: Record<string, number>;
+          images?: string[];
+        } = rawEntry.is_encrypted && rawEntry.payload
+          ? await E2eeService.decryptPayload(rawEntry.payload)
+          : rawEntry;
+
+        const score = journal.score ?? 3;
         await LocalDatabase.saveEntry({
           ...rawEntry,
-          scores: Array.isArray(rawEntry.scores) ? rawEntry.scores : [rawEntry.score ?? 3],
-          tags: Array.isArray(rawEntry.tags) ? rawEntry.tags : [],
-          emotions: Array.isArray(rawEntry.emotions) ? rawEntry.emotions : [],
-          images: Array.isArray(rawEntry.images) ? rawEntry.images : [],
-          habits:
-            rawEntry.habits && typeof rawEntry.habits === 'object' ? rawEntry.habits : {},
-          palette_id: rawEntry.palette_id || 'classic',
+          score,
+          scores: Array.isArray(journal.scores) && journal.scores.length > 0 ? journal.scores : [score],
+          palette_id: journal.palette_id || 'classic',
+          notes: journal.notes ?? null,
+          tags: Array.isArray(journal.tags) ? journal.tags : [],
+          emotions: Array.isArray(journal.emotions) ? journal.emotions : [],
+          images: Array.isArray(journal.images) ? journal.images : [],
+          habits: journal.habits && typeof journal.habits === 'object' ? journal.habits : {},
+          is_encrypted: false,
+          payload: null,
           is_synced: false,
           is_deleted: false,
         });

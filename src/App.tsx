@@ -18,6 +18,7 @@ import {
 } from './types/models';
 import { LocalDatabase } from './db/localDatabase';
 import { AuthService } from './services/authService';
+import { E2eeService } from './services/e2eeService';
 import { SyncService } from './services/syncService';
 import { NotificationServiceInstance } from './services/notificationService';
 import { resolvePalette } from './theme/palettes';
@@ -117,6 +118,11 @@ export const App: React.FC = () => {
         try {
           const freshUser = await AuthService.fetchCurrentUser();
           setUser(freshUser);
+          // E2EE vault: silent device auto-unlock before any sync traffic
+          await E2eeService.boot();
+          if (E2eeService.status !== 'off') {
+            await E2eeService.tryAutoUnlock();
+          }
           setSyncing(true);
           await SyncService.syncAll(false);
           await reloadLocalState();
@@ -188,6 +194,9 @@ export const App: React.FC = () => {
       async (dateKey) => {
         const entry = await LocalDatabase.getEntryByDate(dateKey);
         return !!entry;
+      },
+      (dateKey) => {
+        void handleNudgeFired(dateKey);
       },
     );
     return () => {
@@ -265,6 +274,37 @@ export const App: React.FC = () => {
     await reloadLocalState();
     await handleTriggerSync(false);
   };
+
+  /** F5: when the noon "Did you forget?" nudge fires, record it in synced settings
+   * so other devices skip the same missed day. */
+  const handleNudgeFired = useCallback(
+    async (dateKey: string) => {
+      const current = await LocalDatabase.getSettings();
+      const prefs = { ...current.extra_prefs };
+      const nudges = prefs.nudges_fired as Record<string, number> | undefined;
+      if (nudges && nudges[dateKey]) return;
+      prefs.nudges_fired = nudges
+        ? { ...nudges, [dateKey]: Date.now() }
+        : { [dateKey]: Date.now() };
+      await LocalDatabase.saveSettings({ ...current, extra_prefs: prefs }, true);
+      await reloadLocalState();
+      try {
+        await SyncService.syncIfChanged();
+      } catch {
+        // Sync retries on the next interval if offline
+      }
+    },
+    [reloadLocalState],
+  );
+
+  /** Consume synced nudge-fires into local dedupe keys (cross-device guard). */
+  useEffect(() => {
+    const fired = settings.extra_prefs?.nudges_fired as Record<string, number> | undefined;
+    if (!fired) return;
+    for (const dateKey of Object.keys(fired)) {
+      localStorage.setItem(`pawsitive_nudge_${dateKey}`, 'synced');
+    }
+  }, [settings]);
 
   const handleSelectDate = (date: string) => {
     setSelectedDate(date);

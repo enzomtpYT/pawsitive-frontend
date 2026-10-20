@@ -432,6 +432,25 @@ export const LocalDatabase = {
     _isDirty = true;
   },
 
+  /**
+   * Marks every journal entry as unsynced (bumps updated_at) so the next sync
+   * re-pushes the whole journal. Used by the E2EE encrypt/decrypt migrations.
+   */
+  async markEntriesUnsynced(): Promise<void> {
+    const db = await getDB();
+    const tx = db.transaction('entries', 'readwrite');
+    const store = tx.objectStore('entries');
+    const all = await store.getAll();
+    const now = Date.now();
+    for (const e of all) {
+      await store.put({
+        ...e,
+        updated_at: now,
+        is_synced: false,
+      });
+    }
+  },
+
   async markPushedSynced(pushed: {
     entryDates?: string[];
     categoryIds?: string[];

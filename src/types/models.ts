@@ -16,6 +16,9 @@ export interface DayEntry {
   updated_at: number;
   is_synced: boolean;
   is_deleted: boolean;
+  /** E2EE: server row is a ciphertext-only placeholder; `payload` holds the blob. */
+  is_encrypted?: boolean;
+  payload?: string | null;
 }
 
 export interface TagCategory {

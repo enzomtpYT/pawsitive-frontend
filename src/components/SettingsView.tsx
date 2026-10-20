@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useSyncExternalStore } from 'react';
 import {
   ApiTokenInfo,
   MoodPalette,
@@ -15,6 +15,8 @@ import {
   hexToArgb,
 } from '../theme/palettes';
 import { AuthService } from '../services/authService';
+import { E2eeService } from '../services/e2eeService';
+import { SyncService } from '../services/syncService';
 import { LocalDatabase } from '../db/localDatabase';
 import { NotificationServiceInstance, ExtendedNotificationPermission } from '../services/notificationService';
 
@@ -191,6 +193,101 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [createdRawToken, setCreatedRawToken] = useState<string | null>(null);
   const [tokenStatus, setTokenStatus] = useState<string | null>(null);
   const [backupStatus, setBackupStatus] = useState<string | null>(null);
+
+  // E2EE vault (and how it reacts after every enable/unlock/disable action)
+  const vaultStatus = useSyncExternalStore(
+    (cb) => E2eeService.subscribe(cb),
+    () => E2eeService.status,
+  );
+  const [vaultPass, setVaultPass] = useState('');
+  const [vaultConfirm, setVaultConfirm] = useState('');
+  const [vaultBusy, setVaultBusy] = useState(false);
+  const [vaultError, setVaultError] = useState<string | null>(null);
+  const [vaultNotice, setVaultNotice] = useState<string | null>(null);
+
+  const downloadRecoveryKit = async (noticePrefix: string) => {
+    const kit = await E2eeService.buildRecoveryKit();
+    const fileName = `pawsitive-recovery-kit-${new Date(kit.created_at)
+      .toISOString()
+      .slice(0, 10)}.json`;
+    const blob = new Blob([JSON.stringify(kit, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = fileName;
+    a.click();
+    URL.revokeObjectURL(url);
+    setVaultNotice(
+      `${noticePrefix} Recovery kit "${fileName}" downloaded. Keep it somewhere safe — it is the only key back in if you ever forget the passphrase.`,
+    );
+  };
+
+  const handleEnableVault = async () => {
+    setVaultError(null);
+    setVaultNotice(null);
+    if (vaultPass.length < 8) {
+      setVaultError('Passphrase must be at least 8 characters.');
+      return;
+    }
+    if (vaultPass !== vaultConfirm) {
+      setVaultError('Passphrase confirmation does not match.');
+      return;
+    }
+    setVaultBusy(true);
+    try {
+      await SyncService.enableJournalEncryption(vaultPass);
+      await downloadRecoveryKit('Journal fully encrypted and synced.');
+      setVaultPass('');
+      setVaultConfirm('');
+    } catch (err) {
+      setVaultError(err instanceof Error ? err.message : 'Failed to enable encryption');
+    } finally {
+      setVaultBusy(false);
+    }
+  };
+
+  const handleUnlockVault = async () => {
+    setVaultError(null);
+    setVaultNotice(null);
+    if (!vaultPass) {
+      setVaultError('Enter your vault passphrase.');
+      return;
+    }
+    setVaultBusy(true);
+    try {
+      const ok = await E2eeService.unlockWithPassphrase(vaultPass);
+      if (!ok) {
+        setVaultError('Wrong passphrase.');
+      } else {
+        setVaultPass('');
+        setVaultNotice('Vault unlocked — catching up on encrypted days.');
+        await onSyncNow(true);
+      }
+    } catch (err) {
+      setVaultError(err instanceof Error ? err.message : 'Unlock failed');
+    } finally {
+      setVaultBusy(false);
+    }
+  };
+
+  const handleDisableVault = async () => {
+    if (!window.confirm(
+      'Disable end-to-end encryption? Your journal will be re-synced to the server IN PLAINTEXT and wrapped key material will be deleted. Continue?',
+    )) {
+      return;
+    }
+    setVaultError(null);
+    setVaultNotice(null);
+    setVaultBusy(true);
+    try {
+      await SyncService.disableJournalEncryption();
+      setVaultNotice('Encryption disabled. Your journal is now synced as plaintext again.');
+    } catch (err) {
+      setVaultError(err instanceof Error ? err.message : 'Failed to disable encryption');
+    } finally {
+      setVaultBusy(false);
+    }
+  };
 
   // Fine-grained token scopes, grouped for the creation UI.
   // Order matters: rendered top-to-bottom in the PAT card.
@@ -1375,6 +1472,222 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </span>
               Add Reminder
             </button>
+          </div>
+        )}
+      </div>
+
+      {/* End-to-End Encryption (E2EE) vault */}
+      <div className="m3-card">
+        <h3 style={{ margin: '0 0 6px 0', fontSize: 17, fontWeight: 700 }}>
+          End-to-End Encryption
+        </h3>
+        <p
+          style={{
+            margin: '0 0 14px 0',
+            fontSize: 13,
+            color: 'var(--md-sys-color-on-surface-variant)',
+          }}
+        >
+          Lock your journal with a passphrase. Synced entries and reminders become
+          ciphertext on the server — not even the backend can read them. Heart-rate
+          telemetry stays in the clear for your wearable streams.
+        </p>
+
+        {vaultError && (
+          <div
+            style={{
+              padding: 10,
+              borderRadius: 10,
+              background: 'rgba(239, 83, 80, 0.14)',
+              color: 'var(--md-sys-color-error)',
+              fontSize: 13,
+              marginBottom: 10,
+            }}
+          >
+            {vaultError}
+          </div>
+        )}
+        {vaultNotice && (
+          <div
+            style={{
+              padding: 10,
+              borderRadius: 10,
+              background: 'rgba(102, 187, 106, 0.14)',
+              color: 'var(--md-sys-color-on-surface)',
+              fontSize: 13,
+              marginBottom: 10,
+              wordBreak: 'break-word',
+            }}
+          >
+            {vaultNotice}
+          </div>
+        )}
+
+        {vaultStatus === 'off' && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+              <input
+                type="password"
+                placeholder="Vault passphrase (min 8 chars)"
+                value={vaultPass}
+                onChange={(e) => setVaultPass(e.target.value)}
+                style={{
+                  flex: 1,
+                  minWidth: 220,
+                  padding: '9px 12px',
+                  borderRadius: 10,
+                  border: '1px solid rgba(255,255,255,0.14)',
+                  background: 'var(--md-sys-color-surface)',
+                  color: 'var(--md-sys-color-on-surface)',
+                  fontSize: 13,
+                }}
+              />
+              <input
+                type="password"
+                placeholder="Confirm passphrase"
+                value={vaultConfirm}
+                onChange={(e) => setVaultConfirm(e.target.value)}
+                style={{
+                  flex: 1,
+                  minWidth: 220,
+                  padding: '9px 12px',
+                  borderRadius: 10,
+                  border: '1px solid rgba(255,255,255,0.14)',
+                  background: 'var(--md-sys-color-surface)',
+                  color: 'var(--md-sys-color-on-surface)',
+                  fontSize: 13,
+                }}
+              />
+            </div>
+            <button
+              type="button"
+              className="m3-btn-filled"
+              onClick={handleEnableVault}
+              disabled={vaultBusy}
+            >
+              <span className="material-symbols-rounded" style={{ fontSize: 18 }}>
+                lock
+              </span>
+              {vaultBusy ? 'Encrypting journal…' : 'Enable Encryption'}
+            </button>
+            <p style={{ fontSize: 12, color: 'var(--md-sys-color-outline)', margin: 0 }}>
+              A recovery kit file downloads immediately after enabling — store it outside
+              this browser. Without it, a forgotten passphrase means permanently unreadable
+              entries.
+            </p>
+          </div>
+        )}
+
+        {vaultStatus === 'locked' && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <span
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 6,
+                padding: '6px 12px',
+                borderRadius: 8,
+                fontSize: 12,
+                fontWeight: 700,
+                background: 'rgba(255, 179, 0, 0.15)',
+                color: 'var(--md-sys-color-on-surface-variant)',
+                alignSelf: 'flex-start',
+              }}
+            >
+              <span className="material-symbols-rounded" style={{ fontSize: 16 }}>
+                lock
+              </span>
+              Vault locked — encrypted days are waiting
+            </span>
+            <input
+              type="password"
+              placeholder="Vault passphrase"
+              value={vaultPass}
+              onChange={(e) => setVaultPass(e.target.value)}
+              style={{
+                padding: '9px 12px',
+                borderRadius: 10,
+                border: '1px solid rgba(255,255,255,0.14)',
+                background: 'var(--md-sys-color-surface)',
+                color: 'var(--md-sys-color-on-surface)',
+                fontSize: 13,
+                maxWidth: 360,
+              }}
+            />
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className="m3-btn-filled"
+                onClick={handleUnlockVault}
+                disabled={vaultBusy}
+              >
+                <span className="material-symbols-rounded" style={{ fontSize: 18 }}>
+                  unlock
+                </span>
+                Unlock
+              </button>
+              <button
+                type="button"
+                className="m3-btn-outlined"
+                onClick={handleDisableVault}
+                disabled={vaultBusy}
+                title="Disabling requires decrypting — unlock first"
+              >
+                Disable Encryption
+              </button>
+            </div>
+          </div>
+        )}
+
+        {vaultStatus === 'unlocked' && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <span
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 6,
+                padding: '6px 12px',
+                borderRadius: 8,
+                fontSize: 12,
+                fontWeight: 700,
+                background: 'rgba(102, 187, 106, 0.15)',
+                color: '#66bb6a',
+                alignSelf: 'flex-start',
+              }}
+            >
+              <span className="material-symbols-rounded" style={{ fontSize: 16 }}>
+                enhanced_encryption
+              </span>
+              Active — this journal syncs encrypted
+            </span>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className="m3-btn-outlined"
+                onClick={() => downloadRecoveryKit('Fresh kit re-issued.')}
+                disabled={vaultBusy}
+              >
+                <span className="material-symbols-rounded" style={{ fontSize: 18 }}>
+                  download
+                </span>
+                Download Recovery Kit
+              </button>
+              <button
+                type="button"
+                className="m3-btn-outlined"
+                onClick={handleDisableVault}
+                disabled={vaultBusy}
+              >
+                <span className="material-symbols-rounded" style={{ fontSize: 18 }}>
+                  lock_open
+                </span>
+                Disable Encryption
+              </button>
+            </div>
+            <p style={{ fontSize: 12, color: 'var(--md-sys-color-outline)', margin: 0 }}>
+              This device auto-unlocks after sign-in via its stored device key (it never
+              leaves the browser).
+            </p>
           </div>
         )}
       </div>
