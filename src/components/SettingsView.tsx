@@ -279,7 +279,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `healthplatform-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    a.download = `pawsitive-backup-${new Date().toISOString().slice(0, 10)}.json`;
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -350,7 +350,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </div>
             <div>
               <h3 style={{ margin: 0, fontSize: 17, fontWeight: 700 }}>
-                {user.username || 'HealthPlatform User'}
+                {user.username || 'Pawsitive User'}
               </h3>
               <div
                 style={{
@@ -434,7 +434,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 color: 'var(--md-sys-color-on-surface-variant)',
               }}
             >
-              Matches the HealthPlatform Android App color palettes &amp; AMOLED mode
+              Matches the Pawsitive Mobile App color palettes &amp; AMOLED mode
             </p>
           </div>
 
@@ -1430,7 +1430,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             color: 'var(--md-sys-color-on-surface-variant)',
           }}
         >
-          Compatible with the HealthPlatform Android App backup format.
+          Compatible with the Pawsitive Mobile App backup format.
         </p>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12 }}>
           <button

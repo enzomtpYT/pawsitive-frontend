@@ -1,10 +1,10 @@
-# Pawsitive Web Dashboard 🌐 (`HealthPlatform-Frontend`)
+# Pawsitive Web Dashboard 🌐 (`pawsitive-frontend`)
 
 [![React](https://img.shields.io/badge/React-19.0+-61DAFB?logo=react&logoColor=black)](https://react.dev)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.7+-3178C6?logo=typescript&logoColor=white)](https://typescriptlang.org)
 [![Vite](https://img.shields.io/badge/Vite-6.1+-646CFF?logo=vite&logoColor=white)](https://vitejs.dev)
 [![Material Design 3](https://img.shields.io/badge/Design-Material%20Design%203%20(@material/web)-4285F4?logo=google&logoColor=white)](https://github.com/material-components/material-web)
-[![Architecture](https://img.shields.io/badge/Architecture-Local--First%20%2B%20IndexedDB-003B57)](https://github.com/enzomtpYT/HealthPlatform)
+[![Architecture](https://img.shields.io/badge/Architecture-Local--First%20%2B%20IndexedDB-003B57)](https://github.com/enzomtpYT/pawsitive)
 [![Tooling](https://img.shields.io/badge/Tooling-oxlint%20%2B%20knip%20%2B%20tsc-2E7D32)](https://github.com/oxc-project/oxc)
 [![License](https://img.shields.io/badge/License-Proprietary-red)]()
 
@@ -210,4 +210,4 @@ docker run -p 80:80 pawsitive-frontend
 
 ---
 
-*Part of the [HealthPlatform](https://github.com/enzomtpYT/HealthPlatform) open health ecosystem.*
+*Part of the [HealthPlatform](https://github.com/enzomtpYT/pawsitive) open health ecosystem.*

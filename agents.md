@@ -7,10 +7,10 @@
 
 ## 1. Project Identity & Architecture Mandate
 
-- **Project Name**: **Pawsitive Web Dashboard** (`HealthPlatform-Frontend` / `pawsitive-web`).
+- **Project Name**: **Pawsitive Web Dashboard** (`pawsitive-frontend` / `pawsitive-web`).
 - **Core Role**: Official Material Design 3 Web Client for **Pawsitive**, delivering 100% feature parity with the Android mobile app (`App/`) and syncing via Last-Write-Wins (LWW) delta synchronization with `Backend/`.
 - **TypeScript & React Standards**: Strictly **TypeScript 5.7+** and **React 19+**. All components, hooks, and services must maintain full strict type-safety with zero implicit `any`.
-- **Submodule Coordination**: `Frontend/` is an independent Git submodule wired to `https://github.com/enzomtpYT/HealthPlatform-Frontend`. Commit changes inside `Frontend/` first with Conventional Commits before updating the parent monorepo pointer.
+- **Submodule Coordination**: `Frontend/` is an independent Git submodule wired to `https://github.com/enzomtpYT/pawsitive-frontend`. Commit changes inside `Frontend/` first with Conventional Commits before updating the parent monorepo pointer.
 
 ---
 

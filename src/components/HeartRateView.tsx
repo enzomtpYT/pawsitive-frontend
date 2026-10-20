@@ -559,7 +559,7 @@ export const HeartRateView: React.FC = () => {
               type="password"
               value={apiToken}
               onChange={(e) => setApiToken(e.target.value)}
-              placeholder="Wearable API or HealthPlatform token"
+              placeholder="Wearable API or Pawsitive token"
               style={{
                 width: '100%',
                 padding: '10px 12px',
