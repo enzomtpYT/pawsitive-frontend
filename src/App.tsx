@@ -56,6 +56,7 @@ export const App: React.FC = () => {
   const [lastSyncTs, setLastSyncTs] = useState<number>(0);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [showLogoutConfirm, setShowLogoutConfirm] = useState<boolean>(false);
+  const [hasUnsyncedOnLogout, setHasUnsyncedOnLogout] = useState<boolean>(false);
 
   const showToast = useCallback((msg: string) => {
     setToastMessage(msg);
@@ -266,6 +267,12 @@ export const App: React.FC = () => {
     setDrawerOpen(true);
   };
 
+  const handleInitiateLogout = async () => {
+    const dirty = await LocalDatabase.hasUnsyncedChanges();
+    setHasUnsyncedOnLogout(dirty);
+    setShowLogoutConfirm(true);
+  };
+
   const handleLogout = async () => {
     AuthService.clearAuthSession();
     await LocalDatabase.clearAllData();
@@ -389,7 +396,7 @@ export const App: React.FC = () => {
             <button
               type="button"
               className="m3-icon-btn"
-              onClick={() => setShowLogoutConfirm(true)}
+              onClick={handleInitiateLogout}
               title="Sign Out"
             >
               <span className="material-symbols-rounded">logout</span>
@@ -481,7 +488,7 @@ export const App: React.FC = () => {
                   await handleTriggerSync(false);
                 }}
                 onSyncNow={handleTriggerSync}
-                onLogout={() => setShowLogoutConfirm(true)}
+                onLogout={handleInitiateLogout}
               />
             )}
           </div>
@@ -560,23 +567,43 @@ export const App: React.FC = () => {
             <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 12 }}>
               <span
                 className="material-symbols-rounded"
-                style={{ fontSize: 28, color: 'var(--md-sys-color-error)' }}
+                style={{
+                  fontSize: 28,
+                  color: hasUnsyncedOnLogout
+                    ? 'var(--md-sys-color-error)'
+                    : 'var(--md-sys-color-primary)',
+                }}
               >
-                logout
+                {hasUnsyncedOnLogout ? 'warning' : 'logout'}
               </span>
-              <h3 style={{ margin: 0, fontSize: 18, fontWeight: 700 }}>Sign Out</h3>
+              <h3 style={{ margin: 0, fontSize: 18, fontWeight: 700 }}>
+                {hasUnsyncedOnLogout ? 'Unsynced Data Warning' : 'Sign Out'}
+              </h3>
             </div>
-            <p
-              style={{
-                margin: '0 0 20px 0',
-                fontSize: 14,
-                color: 'var(--md-sys-color-on-surface-variant)',
-                lineHeight: 1.5,
-              }}
-            >
-              Are you sure you want to sign out? Your session will end and local cached data on this browser will be cleared.
-            </p>
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+            {hasUnsyncedOnLogout ? (
+              <p
+                style={{
+                  margin: '0 0 20px 0',
+                  fontSize: 14,
+                  color: 'var(--md-sys-color-on-surface-variant)',
+                  lineHeight: 1.5,
+                }}
+              >
+                You have unsynced changes in your entries or settings that have not yet uploaded to the cloud. Signing out now will permanently erase your local unsynced changes!
+              </p>
+            ) : (
+              <p
+                style={{
+                  margin: '0 0 20px 0',
+                  fontSize: 14,
+                  color: 'var(--md-sys-color-on-surface-variant)',
+                  lineHeight: 1.5,
+                }}
+              >
+                Are you sure you want to sign out? Your session will end and local cached data on this browser will be cleared.
+              </p>
+            )}
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, flexWrap: 'wrap' }}>
               <button
                 type="button"
                 className="m3-btn-outlined"
@@ -584,6 +611,23 @@ export const App: React.FC = () => {
               >
                 Cancel
               </button>
+              {hasUnsyncedOnLogout && (
+                <button
+                  type="button"
+                  className="m3-btn-filled"
+                  style={{
+                    background: 'var(--md-sys-color-primary)',
+                    color: 'var(--md-sys-color-on-primary)',
+                  }}
+                  onClick={async () => {
+                    setShowLogoutConfirm(false);
+                    await handleTriggerSync(false);
+                    await handleLogout();
+                  }}
+                >
+                  Sync & Sign Out
+                </button>
+              )}
               <button
                 type="button"
                 className="m3-btn-filled"
@@ -596,7 +640,7 @@ export const App: React.FC = () => {
                   await handleLogout();
                 }}
               >
-                Sign Out
+                {hasUnsyncedOnLogout ? 'Discard & Sign Out' : 'Sign Out'}
               </button>
             </div>
           </div>

@@ -432,6 +432,88 @@ export const LocalDatabase = {
     _isDirty = true;
   },
 
+  async markPushedSynced(pushed: {
+    entryDates?: string[];
+    categoryIds?: string[];
+    tagIds?: string[];
+    paletteIds?: string[];
+    reminderIds?: string[];
+    settingsSynced?: boolean;
+  }): Promise<void> {
+    const db = await getDB();
+    const tx = db.transaction(
+      ['entries', 'categories', 'tags', 'palettes', 'reminders', 'kv'],
+      'readwrite',
+    );
+
+    if (pushed.entryDates && pushed.entryDates.length > 0) {
+      const store = tx.objectStore('entries');
+      for (const d of pushed.entryDates) {
+        const item = await store.get(d);
+        if (item && !item.is_synced) {
+          item.is_synced = true;
+          await store.put(item);
+        }
+      }
+    }
+
+    if (pushed.categoryIds && pushed.categoryIds.length > 0) {
+      const store = tx.objectStore('categories');
+      for (const id of pushed.categoryIds) {
+        const item = await store.get(id);
+        if (item && !item.is_synced) {
+          item.is_synced = true;
+          await store.put(item);
+        }
+      }
+    }
+
+    if (pushed.tagIds && pushed.tagIds.length > 0) {
+      const store = tx.objectStore('tags');
+      for (const id of pushed.tagIds) {
+        const item = await store.get(id);
+        if (item && !item.is_synced) {
+          item.is_synced = true;
+          await store.put(item);
+        }
+      }
+    }
+
+    if (pushed.paletteIds && pushed.paletteIds.length > 0) {
+      const store = tx.objectStore('palettes');
+      for (const id of pushed.paletteIds) {
+        const item = await store.get(id);
+        if (item && !item.is_synced) {
+          item.is_synced = true;
+          await store.put(item);
+        }
+      }
+    }
+
+    if (pushed.reminderIds && pushed.reminderIds.length > 0) {
+      const store = tx.objectStore('reminders');
+      for (const id of pushed.reminderIds) {
+        const item = await store.get(id);
+        if (item && !item.is_synced) {
+          item.is_synced = true;
+          await store.put(item);
+        }
+      }
+    }
+
+    if (pushed.settingsSynced) {
+      const store = tx.objectStore('kv');
+      const settings = (await store.get('user_settings')) as UserSettings | undefined;
+      if (settings && !settings.is_synced) {
+        settings.is_synced = true;
+        await store.put(settings, 'user_settings');
+      }
+    }
+
+    await tx.done;
+    _isDirty = null;
+  },
+
   async markAllSynced(): Promise<void> {
     const db = await getDB();
     const tx = db.transaction(

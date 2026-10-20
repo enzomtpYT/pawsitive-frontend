@@ -20,6 +20,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({ onAuthenticated }) => {
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const code = params.get('code');
+    const state = params.get('state');
     const error = params.get('error');
 
     if (error) {
@@ -33,7 +34,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({ onAuthenticated }) => {
       setStatusText('Verifying VoidAuth session & exchanging OIDC code...');
       (async () => {
         try {
-          const authRes = await AuthService.handleOAuthCallback(code);
+          const authRes = await AuthService.handleOAuthCallback(code, state);
           window.history.replaceState({}, document.title, '/');
           setStatusText('Downloading your synced journal, categories & palettes...');
           await SyncService.syncAll(true);
@@ -304,13 +305,13 @@ export const AuthGate: React.FC<AuthGateProps> = ({ onAuthenticated }) => {
                     color: 'var(--md-sys-color-on-surface-variant)',
                   }}
                 >
-                  Personal Access Token (hp_pat_...)
+                  Personal Access Token (paw_pat_...)
                 </label>
                 <input
                   type="password"
                   value={patInput}
                   onChange={(e) => setPatInput(e.target.value)}
-                  placeholder="hp_pat_..."
+                  placeholder="paw_pat_..."
                   style={{
                     padding: '10px 14px',
                     borderRadius: 12,

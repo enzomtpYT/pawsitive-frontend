@@ -215,10 +215,17 @@ export const AuthService = {
   },
 
   /**
-   * Completes the VoidAuth OIDC callback by sending the authorization code and PKCE verifier
-   * to the backend `/auth/oauth/voidauth/callback` endpoint.
+   * Completes the VoidAuth OIDC callback by verifying state and sending the authorization code
+   * and PKCE verifier to the backend `/auth/oauth/voidauth/callback` endpoint.
    */
-  async handleOAuthCallback(code: string): Promise<AuthTokenResponse> {
+  async handleOAuthCallback(code: string, state?: string | null): Promise<AuthTokenResponse> {
+    const savedState = sessionStorage.getItem(STORAGE_KEYS.OAUTH_STATE);
+    if (!savedState || !state || state !== savedState) {
+      sessionStorage.removeItem(STORAGE_KEYS.PKCE_VERIFIER);
+      sessionStorage.removeItem(STORAGE_KEYS.OAUTH_STATE);
+      throw new Error('OAuth state mismatch: potential login CSRF detected.');
+    }
+
     const codeVerifier = sessionStorage.getItem(STORAGE_KEYS.PKCE_VERIFIER) || undefined;
     const redirectUri = this.getCallbackRedirectUri();
 
@@ -251,7 +258,7 @@ export const AuthService = {
   },
 
   /**
-   * Allows signing in directly with a Personal Access Token (`hp_pat_...`) or JWT.
+   * Allows signing in directly with a Personal Access Token (`paw_pat_...`) or JWT.
    */
   async loginWithPersonalToken(token: string): Promise<UserProfile> {
     const cleanToken = token.trim();

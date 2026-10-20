@@ -1,28 +1,11 @@
 import React, { useMemo } from 'react';
+import DOMPurify from 'dompurify';
 import { marked } from 'marked';
 
 interface MarkdownViewProps {
   content: string;
   className?: string;
   style?: React.CSSProperties;
-}
-
-function sanitizeHtml(rawHtml: string): string {
-  const parser = new DOMParser();
-  const doc = parser.parseFromString(rawHtml, 'text/html');
-  const dangerous = doc.querySelectorAll('script, iframe, object, embed, form');
-  dangerous.forEach((el) => el.remove());
-  doc.querySelectorAll('*').forEach((el) => {
-    for (const attr of Array.from(el.attributes)) {
-      if (
-        attr.name.startsWith('on') ||
-        attr.value.trim().toLowerCase().startsWith('javascript:')
-      ) {
-        el.removeAttribute(attr.name);
-      }
-    }
-  });
-  return doc.body.innerHTML;
 }
 
 export const MarkdownView: React.FC<MarkdownViewProps> = ({
@@ -38,7 +21,9 @@ export const MarkdownView: React.FC<MarkdownViewProps> = ({
         breaks: true,
         gfm: true,
       }) as string;
-      return sanitizeHtml(parsed);
+      return DOMPurify.sanitize(parsed, {
+        USE_PROFILES: { html: true },
+      });
     } catch {
       return '';
     }

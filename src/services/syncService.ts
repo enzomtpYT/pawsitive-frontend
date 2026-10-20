@@ -121,7 +121,14 @@ export const SyncService = {
           throw new Error(`Push failed with HTTP ${pushRes.status}: ${errDetail}`);
         }
         pushedEntriesCount = unsyncedEntries.length;
-        await LocalDatabase.markAllSynced();
+        await LocalDatabase.markPushedSynced({
+          entryDates: unsyncedEntries.map((e) => e.date),
+          categoryIds: unsyncedCategories.map((c) => c.id),
+          tagIds: unsyncedTags.map((t) => t.id),
+          paletteIds: unsyncedPalettes.map((p) => p.id),
+          reminderIds: unsyncedReminders.map((r) => r.id),
+          settingsSynced: unsyncedSettings !== null,
+        });
       }
 
       // 2. Pull delta changes since lastSync
@@ -173,6 +180,9 @@ export const SyncService = {
           });
           if (healRes.ok) {
             pushedEntriesCount += allLocalWithDeleted.length;
+            await LocalDatabase.markPushedSynced({
+              entryDates: allLocalWithDeleted.map((e) => e.date),
+            });
           }
         }
       }
