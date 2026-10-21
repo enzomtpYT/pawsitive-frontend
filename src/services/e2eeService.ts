@@ -96,7 +96,7 @@ async function deriveKek(
 async function aesEncrypt(key: CryptoKey, plaintext: string): Promise<string> {
   const iv = randomBytes(12);
   const cipher = await crypto.subtle.encrypt(
-    { name: 'AES-GCM', iv },
+    { name: 'AES-GCM', iv: iv as BufferSource },
     key,
     new TextEncoder().encode(plaintext),
   );
@@ -358,9 +358,9 @@ class E2eeServiceImpl {
       if (!slot) return false;
       const deviceKey = await this.loadOrCreateDeviceKey();
       const rawJson = await crypto.subtle.decrypt(
-        { name: 'AES-GCM', iv: b64decode(String(slot.data.iv)) },
+        { name: 'AES-GCM', iv: b64decode(String(slot.data.iv)) as BufferSource },
         deviceKey,
-        b64decode(String(slot.data.blob)),
+        b64decode(String(slot.data.blob)) as BufferSource,
       );
       this.dek = await crypto.subtle.importKey(
         'jwk',
@@ -420,6 +420,50 @@ class E2eeServiceImpl {
       // Device enrolment is best-effort; passphrase unlock still succeeded
     }
     return true;
+  }
+
+  /**
+   * Unlocks using an imported recovery kit object or JSON string + passphrase.
+   */
+  async unlockWithRecoveryKit(kitOrJson: string | RecoveryKit, passphrase: string): Promise<boolean> {
+    try {
+      const kit = typeof kitOrJson === 'string' ? (JSON.parse(kitOrJson) as RecoveryKit) : kitOrJson;
+      const phrase = kit.phrase;
+      if (!phrase || !phrase.salt || !phrase.iv || !phrase.blob) return false;
+      const salt = b64decode(phrase.salt);
+      const kek = await deriveKek(passphrase, salt);
+      this.dek = await this.unwrapWith(
+        {
+          iv: phrase.iv,
+          blob: phrase.blob,
+        },
+        kek,
+      );
+      this.setStatus('unlocked');
+      // Best-effort enrol device
+      try {
+        const rawJwk = await crypto.subtle.exportKey('jwk', this.dek!);
+        const deviceKey = await this.loadOrCreateDeviceKey();
+        const devIv = randomBytes(12);
+        const devBlob = await crypto.subtle.encrypt(
+          { name: 'AES-GCM', iv: devIv },
+          deviceKey,
+          new TextEncoder().encode(JSON.stringify(rawJwk)),
+        );
+        await this.pushSlots([
+          {
+            slot: `device:${deviceId()}`,
+            wrap_type: 'device',
+            data: { iv: b64encode(devIv), blob: b64encode(devBlob) },
+          },
+        ]);
+      } catch {
+        // Enrol is best-effort
+      }
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   /** Clears the in-memory DEK. Journal stays visible until next page load. */
@@ -544,6 +588,56 @@ class E2eeServiceImpl {
   async encryptReminderMessage(message: string): Promise<string> {
     if (message.startsWith(PAYLOAD_PREFIX)) return message;
     return this.encryptPayload(message);
+  }
+
+  async encryptString(text: string): Promise<string> {
+    if (text.startsWith(PAYLOAD_PREFIX)) return text;
+    if (!this.dek) throw new Error('Vault is locked');
+    const envelope = await aesEncrypt(this.dek, text);
+    return PAYLOAD_PREFIX + envelope;
+  }
+
+  async decryptString(ciphertext: string): Promise<string> {
+    if (!ciphertext.startsWith(PAYLOAD_PREFIX)) return ciphertext;
+    if (!this.dek) throw new Error('Vault is locked');
+    return aesDecrypt(this.dek, ciphertext.slice(PAYLOAD_PREFIX.length));
+  }
+
+  async encryptPhotoBytes(bytes: Uint8Array): Promise<Uint8Array> {
+    if (!this.dek) throw new Error('Vault is locked');
+    const iv = randomBytes(12);
+    const cipherBuffer = await crypto.subtle.encrypt(
+      { name: 'AES-GCM', iv: iv as BufferSource },
+      this.dek,
+      bytes as BufferSource,
+    );
+    const cipherBytes = new Uint8Array(cipherBuffer);
+    const out = new Uint8Array(4 + 12 + cipherBytes.byteLength);
+    out.set([0x50, 0x41, 0x57, 0x31], 0); // 'PAW1'
+    out.set(iv, 4);
+    out.set(cipherBytes, 16);
+    return out;
+  }
+
+  async decryptPhotoBytes(bytes: Uint8Array): Promise<Uint8Array> {
+    if (
+      bytes.length > 32 &&
+      bytes[0] === 0x50 &&
+      bytes[1] === 0x41 &&
+      bytes[2] === 0x57 &&
+      bytes[3] === 0x31
+    ) {
+      if (!this.dek) throw new Error('Vault is locked');
+      const iv = bytes.subarray(4, 16);
+      const cipherAndTag = bytes.subarray(16);
+      const decrypted = await crypto.subtle.decrypt(
+        { name: 'AES-GCM', iv: iv as BufferSource },
+        this.dek,
+        cipherAndTag as BufferSource,
+      );
+      return new Uint8Array(decrypted);
+    }
+    return bytes;
   }
 }
 

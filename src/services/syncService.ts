@@ -95,12 +95,28 @@ export const SyncService = {
         unsyncedSettings !== null;
 
       if (hasDirtyRecords) {
-        // Map category type from 'tag' to 'tags' for backend schema compatibility
-        const mappedCategories = unsyncedCategories.map((c) => ({
-          ...c,
-          type: c.type === 'tag' ? 'tags' : c.type,
-          sort_order: c.sort_order ?? 0,
-        }));
+        // Map category type from 'tag' to 'tags' for backend schema compatibility and encrypt name if vault unlocked
+        const mappedCategories = await Promise.all(
+          unsyncedCategories.map(async (c) => ({
+            ...c,
+            name:
+              vaultActive && E2eeService.isUnlocked
+                ? await E2eeService.encryptString(c.name)
+                : c.name,
+            type: c.type === 'tag' ? 'tags' : c.type,
+            sort_order: c.sort_order ?? 0,
+          }))
+        );
+
+        const mappedTags = await Promise.all(
+          unsyncedTags.map(async (t) => ({
+            ...t,
+            name:
+              vaultActive && E2eeService.isUnlocked
+                ? await E2eeService.encryptString(t.name)
+                : t.name,
+          }))
+        );
 
         // Map reminders time "HH:mm" to hour & minute (message encrypted under E2EE)
         const mappedReminders = await Promise.all(
@@ -128,7 +144,7 @@ export const SyncService = {
           body: JSON.stringify({
             entries: vaultActive && !E2eeService.isUnlocked ? [] : outboundEntries,
             categories: mappedCategories,
-            custom_tags: unsyncedTags,
+            custom_tags: mappedTags,
             custom_palettes: unsyncedPalettes,
             reminders: mappedReminders,
             settings: unsyncedSettings,
@@ -255,15 +271,39 @@ export const SyncService = {
       }
 
       for (const cat of pullData.categories ?? []) {
+        let name = cat.name;
+        if (name.startsWith(E2eeService.payloadPrefix())) {
+          if (E2eeService.isUnlocked) {
+            try {
+              name = await E2eeService.decryptString(name);
+            } catch {
+              // keep as is
+            }
+          }
+        }
         await LocalDatabase.upsertSyncedCategory({
           ...cat,
+          name,
           type: cat.type === ('tags' as any) ? 'tag' : cat.type,
           sort_order: cat.sort_order ?? 0,
         });
       }
 
       for (const tag of pullData.custom_tags ?? []) {
-        await LocalDatabase.upsertSyncedTag(tag);
+        let name = tag.name;
+        if (name.startsWith(E2eeService.payloadPrefix())) {
+          if (E2eeService.isUnlocked) {
+            try {
+              name = await E2eeService.decryptString(name);
+            } catch {
+              // keep as is
+            }
+          }
+        }
+        await LocalDatabase.upsertSyncedTag({
+          ...tag,
+          name,
+        });
       }
 
       for (const pal of pullData.custom_palettes ?? []) {
@@ -423,8 +463,16 @@ export const SyncService = {
 
     if (token) {
       try {
+        let uploadBlob: Blob = file;
+        let filename = file.name || 'photo.jpg';
+        if (E2eeService.status !== 'off' && E2eeService.isUnlocked) {
+          const buffer = await file.arrayBuffer();
+          const encrypted = await E2eeService.encryptPhotoBytes(new Uint8Array(buffer));
+          uploadBlob = new Blob([encrypted as any], { type: 'application/octet-stream' });
+          filename = 'photo.bin';
+        }
         const formData = new FormData();
-        formData.append('file', file);
+        formData.append('file', uploadBlob, filename);
         if (entryId) {
           formData.append('entry_id', entryId);
         }
@@ -479,65 +527,85 @@ export const SyncService = {
    * Imports a Pawsitive JSON backup (supports both mobile v1 and unified v2 formats)
    * into local IndexedDB and pushes to the backend.
    */
-  async importBackupJson(rawJson: string): Promise<{ importedEntries: number }> {
-    const token = AuthService.getAccessToken();
-    const baseUrl = AuthService.getBackendUrl();
-    const parsed = JSON.parse(rawJson) as Record<string, unknown>;
+  async importBackupJson(jsonString: string): Promise<{ entriesImported: number }> {
+    const parsed = JSON.parse(jsonString) as Record<string, unknown>;
+    const entries = (parsed.entries as DayEntry[]) || [];
 
-    // Also send to Backend /backup/import if authenticated so server is immediately updated
-    if (token) {
-      await fetch(`${baseUrl}/backup/import`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
-        body: rawJson,
-      }).catch(() => null);
-    }
-
-    const entries = (parsed.entries as DayEntry[] | undefined) ?? [];
-    const hasEncryptedEntries = entries.some((e) => e?.is_encrypted && e?.payload);
+    const hasEncryptedEntries = entries.some((e) => e.is_encrypted);
     if (hasEncryptedEntries && !E2eeService.isUnlocked) {
       throw new Error('Unlock the E2EE vault before importing an encrypted backup.');
     }
-    let count = 0;
-    for (const rawEntry of entries) {
-      if (rawEntry && rawEntry.date) {
-        const journal: {
-          score?: number;
-          scores?: number[];
-          palette_id?: string;
-          notes?: string | null;
-          tags?: string[];
-          emotions?: string[];
-          habits?: Record<string, number>;
-          images?: string[];
-        } = rawEntry.is_encrypted && rawEntry.payload
-          ? await E2eeService.decryptPayload(rawEntry.payload)
-          : rawEntry;
 
-        const score = journal.score ?? 3;
-        await LocalDatabase.saveEntry({
-          ...rawEntry,
-          score,
-          scores: Array.isArray(journal.scores) && journal.scores.length > 0 ? journal.scores : [score],
-          palette_id: journal.palette_id || 'classic',
-          notes: journal.notes ?? null,
-          tags: Array.isArray(journal.tags) ? journal.tags : [],
-          emotions: Array.isArray(journal.emotions) ? journal.emotions : [],
-          images: Array.isArray(journal.images) ? journal.images : [],
-          habits: journal.habits && typeof journal.habits === 'object' ? journal.habits : {},
-          is_encrypted: false,
-          payload: null,
-          is_synced: false,
-          is_deleted: false,
-        });
-        count++;
+    let importedCount = 0;
+    for (const rawEntry of entries) {
+      const decryptedJournal =
+        rawEntry.is_encrypted && rawEntry.payload
+          ? await E2eeService.decryptPayload<{
+              score: number;
+              scores: number[];
+              palette_id?: string;
+              notes: string | null;
+              tags: string[];
+              emotions: string[];
+              habits: Record<string, number>;
+              images: string[];
+            }>(rawEntry.payload)
+          : null;
+
+      const entryToUpsert: DayEntry = decryptedJournal
+        ? {
+            id: rawEntry.id,
+            date: rawEntry.date,
+            score: decryptedJournal.score,
+            scores: decryptedJournal.scores,
+            palette_id: decryptedJournal.palette_id ?? 'classic',
+            notes: decryptedJournal.notes,
+            tags: decryptedJournal.tags,
+            emotions: decryptedJournal.emotions,
+            habits: decryptedJournal.habits,
+            images: decryptedJournal.images,
+            created_at: rawEntry.created_at,
+            updated_at: rawEntry.updated_at,
+            is_deleted: rawEntry.is_deleted,
+            is_synced: false,
+          }
+        : {
+            ...rawEntry,
+            is_synced: false,
+          };
+
+      await LocalDatabase.upsertSyncedEntry(entryToUpsert);
+      importedCount++;
+    }
+
+    if (Array.isArray(parsed.categories)) {
+      for (const cat of parsed.categories as TagCategory[]) {
+        await LocalDatabase.upsertSyncedCategory({ ...cat, is_synced: false });
       }
+    }
+    if (Array.isArray(parsed.tags)) {
+      for (const tag of parsed.tags as TagItem[]) {
+        await LocalDatabase.upsertSyncedTag({ ...tag, is_synced: false });
+      }
+    }
+    if (Array.isArray(parsed.custom_palettes)) {
+      for (const pal of parsed.custom_palettes as MoodPalette[]) {
+        await LocalDatabase.upsertSyncedPalette({ ...pal, is_synced: false });
+      }
+    }
+    if (Array.isArray(parsed.reminders)) {
+      for (const rem of parsed.reminders as Array<any>) {
+        await LocalDatabase.upsertSyncedReminder({ ...rem, is_synced: false });
+      }
+    }
+    if (parsed.settings && typeof parsed.settings === 'object') {
+      await LocalDatabase.upsertSyncedSettings({
+        ...(parsed.settings as UserSettings),
+        is_synced: false,
+      });
     }
 
     await this.syncAll(true);
-    return { importedEntries: count };
+    return { entriesImported: importedCount };
   },
 };

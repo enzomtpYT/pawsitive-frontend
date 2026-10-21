@@ -4,6 +4,7 @@ import { MoodIcon } from './MoodIcon';
 import { MarkdownView } from './MarkdownView';
 import { getMoodColorHex, MOOD_LABELS } from '../theme/palettes';
 import { AuthService } from '../services/authService';
+import { usePhotoUrl } from '../utils/photoResolver';
 import { SyncService } from '../services/syncService';
 
 interface DayDetailPanelProps {
@@ -60,6 +61,24 @@ function resolvePhotoUrl(img: string): string {
   }
   return '';
 }
+
+const SafePhotoImage: React.FC<{
+  img: string;
+  alt?: string;
+  style?: React.CSSProperties;
+  onError?: (e: React.SyntheticEvent<HTMLImageElement, Event>) => void;
+}> = ({ img, alt = '', style, onError }) => {
+  const photoUrl = usePhotoUrl(img);
+  const fallback = resolvePhotoUrl(img);
+  return (
+    <img
+      src={photoUrl || fallback}
+      alt={alt}
+      style={style}
+      onError={onError}
+    />
+  );
+};
 
 export const DayDetailPanel: React.FC<DayDetailPanelProps> = ({
   date,
@@ -1062,8 +1081,8 @@ export const DayDetailPanel: React.FC<DayDetailPanelProps> = ({
                         position: 'relative',
                       }}
                     >
-                      <img
-                        src={photoUrl}
+                      <SafePhotoImage
+                        img={img}
                         alt={`Memory ${i + 1}`}
                         style={{
                           width: '100%',
@@ -1392,8 +1411,8 @@ export const DayDetailPanel: React.FC<DayDetailPanelProps> = ({
               </button>
             )}
 
-            <img
-              src={resolvePhotoUrl(images[previewIndex])}
+            <SafePhotoImage
+              img={images[previewIndex]}
               alt={`Enlarged Memory ${previewIndex + 1}`}
               style={{
                 maxWidth: '100%',
@@ -1465,8 +1484,8 @@ export const DayDetailPanel: React.FC<DayDetailPanelProps> = ({
                     transition: 'opacity 0.2s, outline 0.2s',
                   }}
                 >
-                  <img
-                    src={resolvePhotoUrl(img)}
+                  <SafePhotoImage
+                    img={img}
                     alt=""
                     style={{ width: '100%', height: '100%', objectFit: 'cover' }}
                   />
