@@ -329,12 +329,17 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         {
           id: 'telemetry:write',
           label: 'Telemetry · Ingest',
-          desc: 'Push live heart rate & sensor data (Smartwatches, Gadgetbridge, BLE). Cannot read diary.',
+          desc: 'Push live heart rate & battery data (Smartwatches, Gadgetbridge, BLE). Cannot read diary.',
         },
         {
           id: 'telemetry:read',
           label: 'Telemetry · Read',
-          desc: 'Read real-time & historical heart rate data (Watchfaces, dashboards, widgets).',
+          desc: 'Read real-time & historical heart rate, battery, and statistics (Watchfaces, dashboards, widgets).',
+        },
+        {
+          id: 'telemetry:all',
+          label: 'Telemetry · Full Bundle',
+          desc: 'Full heart rate, battery, statistics, ingestion pause, and broadcast widget management.',
         },
       ],
     },
@@ -2198,7 +2203,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               color: 'var(--md-sys-color-on-surface)',
             }}
           >
-            Pawsitive Web v1.0.0
+            Pawsitive Web v1.2.0
           </span>
           <span
             style={{

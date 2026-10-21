@@ -143,7 +143,7 @@ class E2eeServiceImpl {
     return this.dek !== null;
   }
 
-  private setStatus(next: VaultStatus): void {
+  setStatus(next: VaultStatus): void {
     this.status_ = next;
     for (const fn of this.listeners) fn();
   }
@@ -160,9 +160,11 @@ class E2eeServiceImpl {
     try {
       const registry = await this.fetchRegistry();
       if (!this.isEnabled(registry)) {
+        localStorage.setItem('pawsitive_vault_known_enabled', 'false');
         this.setStatus('off');
         return 'off';
       }
+      localStorage.setItem('pawsitive_vault_known_enabled', 'true');
       if (this.dek) {
         this.setStatus('unlocked');
         return 'unlocked';
@@ -174,7 +176,11 @@ class E2eeServiceImpl {
       this.setStatus('locked');
       return 'locked';
     } catch {
-      // Network/auth failures keep last-known status
+      // Network/auth failures: fail-closed to locked if vault was known enabled
+      if (localStorage.getItem('pawsitive_vault_known_enabled') === 'true') {
+        this.setStatus('locked');
+        return 'locked';
+      }
     }
     return this.status_;
   }
@@ -522,6 +528,7 @@ class E2eeServiceImpl {
 
   /** Permanently disables the vault: decrypt-migration must have already run. */
   async teardownVault(): Promise<void> {
+    localStorage.setItem('pawsitive_vault_known_enabled', 'false');
     await this.deleteSlot('phrase');
     await this.deleteSlot('state');
     await this.deleteSlot(`device:${deviceId()}`);

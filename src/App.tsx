@@ -26,7 +26,7 @@ import { AuthGate } from './components/AuthGate';
 import { CalendarView } from './components/CalendarView';
 import { DiaryView } from './components/DiaryView';
 import { StatsView } from './components/StatsView';
-import { HeartRateView } from './components/HeartRateView';
+import { HeartRateView, WidgetOverlayView } from './components/HeartRateView';
 import { SettingsView } from './components/SettingsView';
 import { VaultUnlockModal } from './components/VaultUnlockModal';
 import { DayDetailPanel } from './components/DayDetailPanel';
@@ -34,13 +34,26 @@ import { DayDetailPanel } from './components/DayDetailPanel';
 type NavTab = 'calendar' | 'diary' | 'stats' | 'heart_rate' | 'settings';
 
 export const App: React.FC = () => {
+  const pathname = window.location.pathname;
+  const widgetMatch = pathname.startsWith('/widget/view/')
+    ? pathname.replace(/^\/widget\/view\//, '').split('/')[0]
+    : '';
   const isOAuthCallback = new URLSearchParams(window.location.search).has('code');
   const [user, setUser] = useState<UserProfile | null>(() =>
     AuthService.getStoredUser(),
   );
   const [isReady, setIsReady] = useState<boolean>(false);
   const [syncing, setSyncing] = useState<boolean>(false);
-  const [activeTab, setActiveTab] = useState<NavTab>('calendar');
+  const [activeTab, setActiveTab] = useState<NavTab>(() => {
+    if (
+      pathname.startsWith('/ui/integrations') ||
+      pathname.startsWith('/ui/dashboard') ||
+      pathname.startsWith('/ui/widgets')
+    ) {
+      return 'heart_rate';
+    }
+    return 'calendar';
+  });
 
   const [entries, setEntries] = useState<DayEntry[]>([]);
   const [categories, setCategories] = useState<TagCategory[]>([]);
@@ -114,6 +127,7 @@ export const App: React.FC = () => {
 
   // Apply Material 3 theme attribute to document root
   useEffect(() => {
+    if (widgetMatch) return;
     const root = document.documentElement;
     if (settings.is_amoled || settings.theme_mode === 'amoled') {
       root.setAttribute('data-theme', 'amoled');
@@ -122,10 +136,11 @@ export const App: React.FC = () => {
     } else {
       root.setAttribute('data-theme', 'dark');
     }
-  }, [settings.theme_mode, settings.is_amoled]);
+  }, [settings.theme_mode, settings.is_amoled, widgetMatch]);
 
   // Initial session validation & delta downsync
   useEffect(() => {
+    if (widgetMatch) return;
     const params = new URLSearchParams(window.location.search);
     if (params.has('code')) {
       // Let AuthGate handle the OIDC callback exchange
@@ -155,11 +170,11 @@ export const App: React.FC = () => {
       }
       setIsReady(true);
     })();
-  }, [reloadLocalState]);
+  }, [reloadLocalState, widgetMatch]);
 
   // Periodic Auto-Sync (Every 30s + on Tab Visibility / Window Focus)
   useEffect(() => {
-    if (!user || isOAuthCallback) return;
+    if (widgetMatch || !user || isOAuthCallback) return;
 
     let inFlight = false;
     const runAutoSync = async () => {
@@ -201,29 +216,7 @@ export const App: React.FC = () => {
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       window.removeEventListener('focus', handleFocus);
     };
-  }, [user, isOAuthCallback, reloadLocalState, showToast]);
-
-  // Background Browser Notification Scheduler for Reminders
-  useEffect(() => {
-    if (!user) return;
-    const stopScheduler = NotificationServiceInstance.startScheduler(
-      async () => LocalDatabase.getReminders(false),
-      () => {
-        setSelectedDate(todayStr);
-        setDrawerOpen(true);
-      },
-      async (dateKey) => {
-        const entry = await LocalDatabase.getEntryByDate(dateKey);
-        return !!entry;
-      },
-      (dateKey) => {
-        void handleNudgeFired(dateKey);
-      },
-    );
-    return () => {
-      stopScheduler();
-    };
-  }, [user, todayStr]);
+  }, [widgetMatch, user, isOAuthCallback, reloadLocalState, showToast]);
 
   const activePalette = useMemo(
     () => resolvePalette(settings.active_palette_id, customPalettes),
@@ -318,6 +311,28 @@ export const App: React.FC = () => {
     [reloadLocalState],
   );
 
+  // Background Browser Notification Scheduler for Reminders
+  useEffect(() => {
+    if (widgetMatch || !user) return;
+    const stopScheduler = NotificationServiceInstance.startScheduler(
+      async () => LocalDatabase.getReminders(false),
+      () => {
+        setSelectedDate(todayStr);
+        setDrawerOpen(true);
+      },
+      async (dateKey) => {
+        const entry = await LocalDatabase.getEntryByDate(dateKey);
+        return !!entry;
+      },
+      (dateKey) => {
+        void handleNudgeFired(dateKey);
+      },
+    );
+    return () => {
+      stopScheduler();
+    };
+  }, [widgetMatch, user, todayStr, handleNudgeFired]);
+
   /** Consume synced nudge-fires into local dedupe keys (cross-device guard). */
   useEffect(() => {
     const fired = settings.extra_prefs?.nudges_fired as Record<string, number> | undefined;
@@ -339,10 +354,19 @@ export const App: React.FC = () => {
   };
 
   const handleLogout = async () => {
+    E2eeService.lock();
+    localStorage.removeItem('pawsitive_vault_known_enabled');
+    localStorage.removeItem('hp_hr_token');
+    localStorage.removeItem('hp_hr_ws_url');
+    sessionStorage.removeItem('hp_hr_token');
     AuthService.clearAuthSession();
     await LocalDatabase.clearAllData();
     setUser(null);
   };
+
+  if (widgetMatch) {
+    return <WidgetOverlayView widgetId={widgetMatch} />;
+  }
 
   // Locked Gate: require VoidAuth / token login before showing any dashboard screen
   if (!isReady) {

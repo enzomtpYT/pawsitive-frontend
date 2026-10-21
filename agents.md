@@ -59,6 +59,7 @@ The web client operates on a **Local-First Architecture** with browser IndexedDB
   - The bottom of `SettingsView.tsx` must always render the app version footer.
   - Checks `/health` against the backend to compare `min_client_version` and `protocol_version`.
   - Displays a pill badge indicating compatibility: **Compatible**, **Update Required**, or **Offline / Standalone**.
+  - **Version Sync Invariant**: Whenever bumping the client version in `package.json`, you MUST update the displayed version string in `SettingsView.tsx` (e.g. `Pawsitive Web vX.Y.Z`) and the internal `clientVersion` string in `syncService.ts` (`checkServerCompatibility`).
 - **Personal Access Tokens Scopes**:
   - Token creation UI exposes the 5 consolidated intent-based scopes (`telemetry:write`, `telemetry:read`, `diary:read`, `diary:sync`, `backup:export`) plus full admin access (`*`).
   - Never expose backend internal micro-scopes (e.g. `slots:read`, `media:write`) directly to users.

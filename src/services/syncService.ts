@@ -398,7 +398,12 @@ export const SyncService = {
       { slot: 'state', wrap_type: 'state', data: { enabled: false } },
     ]);
     await LocalDatabase.markEntriesUnsynced();
-    await this.syncAll(true);
+    E2eeService.setStatus('off');
+    const syncRes = await this.syncAll(true);
+    if (!syncRes.success) {
+      E2eeService.setStatus('unlocked');
+      throw new Error('Failed to sync plaintext entries to server prior to vault teardown');
+    }
     await E2eeService.teardownVault();
   },
 
@@ -656,8 +661,8 @@ export const SyncService = {
         min_client_version?: string;
       };
 
-      const serverVersion = data.version || '1.0.0';
-      const clientVersion = '1.0.0'; // Pawsitive Web Dashboard build version
+      const serverVersion = data.version || '1.2.0';
+      const clientVersion = '1.2.0'; // Pawsitive Web Dashboard build version
 
       const cParts = clientVersion.split('.').map((p) => parseInt(p, 10) || 0);
       const sParts = serverVersion.split('.').map((p) => parseInt(p, 10) || 0);

@@ -110,7 +110,8 @@ graph TD
 
 ### 🏷️ Versioning & Compatibility Handshake
 - The Settings view features a persistent **Version Footer**:
-  - Displays local client version (`v1.0.0`) alongside backend version and live compatibility status.
+  - Displays local client version (`v1.2.0`) alongside backend version and live compatibility status.
+  - **Maintenance Invariant**: Always update the displayed version in `SettingsView.tsx` and `syncService.ts` whenever bumping client version in `package.json`.
   - Live status indicator: **Compatible** (server matches/supports client protocol), **Update Required** (server requires a newer client), or **Offline / Standalone**.
 
 ---
