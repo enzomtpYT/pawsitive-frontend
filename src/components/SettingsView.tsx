@@ -318,54 +318,54 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     }
   };
 
-  // Fine-grained token scopes, grouped for the creation UI.
-  // Order matters: rendered top-to-bottom in the PAT card.
-  const TOKEN_SCOPE_GROUPS: { group: string; scopes: { id: string; label: string }[] }[] = [
+  // Intent-based token scopes, consolidated for clarity and security.
+  const TOKEN_SCOPE_GROUPS: {
+    group: string;
+    scopes: { id: string; label: string; desc: string }[];
+  }[] = [
     {
-      group: 'Wearable Telemetry',
+      group: 'Wearable & Telemetry',
       scopes: [
-        { id: 'heart_rate:read', label: 'Heart rate · read (live stream & latest)' },
-        { id: 'heart_rate:write', label: 'Heart rate · write (ingest)' },
+        {
+          id: 'telemetry:write',
+          label: 'Telemetry · Ingest',
+          desc: 'Push live heart rate & sensor data (Smartwatches, Gadgetbridge, BLE). Cannot read diary.',
+        },
+        {
+          id: 'telemetry:read',
+          label: 'Telemetry · Read',
+          desc: 'Read real-time & historical heart rate data (Watchfaces, dashboards, widgets).',
+        },
       ],
     },
     {
-      group: 'Journal & Sync',
+      group: 'Diary & Health Journal',
       scopes: [
-        { id: 'sync:read', label: 'Journal · read entries, tags, palettes' },
-        { id: 'sync:write', label: 'Journal · push entries & taxonomy' },
+        {
+          id: 'diary:read',
+          label: 'Diary · Read Only',
+          desc: 'Read entries, mood, tags, attachments & E2EE key slots (Statistics, AI analysis).',
+        },
+        {
+          id: 'diary:sync',
+          label: 'Diary · Full Sync',
+          desc: 'Two-way sync for entries, photos, tags, palettes, settings & E2EE vault (Companion apps).',
+        },
       ],
     },
     {
-      group: 'Media & Backups',
+      group: 'Data Protection & Administration',
       scopes: [
-        { id: 'media:read', label: 'Photos · read' },
-        { id: 'media:write', label: 'Photos · upload' },
-        { id: 'backup:read', label: 'Backups · export' },
-        { id: 'backup:write', label: 'Backups · import' },
-      ],
-    },
-    {
-      group: 'Settings & Profile',
-      scopes: [
-        { id: 'settings:read', label: 'Settings · read' },
-        { id: 'settings:write', label: 'Settings · write' },
-        { id: 'e2ee:read', label: 'E2EE Vault · read key slots' },
-        { id: 'e2ee:write', label: 'E2EE Vault · write key slots' },
-        { id: 'profile:read', label: 'Profile · read' },
-      ],
-    },
-    {
-      group: 'MCP (agent access)',
-      scopes: [
-        { id: 'mcp:read', label: 'MCP · read health data' },
-        { id: 'mcp:write', label: 'MCP · write health data' },
-      ],
-    },
-    {
-      group: 'Administration',
-      scopes: [
-        { id: 'tokens:manage', label: 'Tokens · create & revoke' },
-        { id: '*', label: 'Full access (all scopes)' },
+        {
+          id: 'backup:export',
+          label: 'Backup · Export',
+          desc: 'Export complete encrypted backups (Automated NAS backup scripts, cron).',
+        },
+        {
+          id: '*',
+          label: 'Full Account Access',
+          desc: 'Unrestricted access to all data, sync, telemetry, and token creation/revocation.',
+        },
       ],
     },
   ];
@@ -1775,7 +1775,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           }}
         >
           Generate scoped personal access tokens (`paw_pat_...`) for the Android App, wearable
-          streams, or MCP agents. Grant only the scopes each client needs — tokens can read but
+          streams, or external integrations. Grant only the scopes each client needs — tokens can read but
           never exceed your account.
         </p>
 
@@ -1815,22 +1815,22 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   return (
                     <label
                       key={scope.id}
-                      title={scope.label}
+                      title={scope.desc}
                       style={{
                         display: 'inline-flex',
                         alignItems: 'center',
-                        gap: 5,
-                        padding: '4px 10px',
-                        borderRadius: 999,
+                        gap: 6,
+                        padding: '6px 12px',
+                        borderRadius: 8,
                         border: `1px solid ${checked ? 'var(--md-sys-color-primary)' : 'rgba(255,255,255,0.12)'}`,
-                        background: checked ? 'rgba(25, 118, 210, 0.18)' : 'transparent',
+                        background: checked ? 'rgba(25, 118, 210, 0.18)' : 'rgba(255,255,255,0.03)',
                         color: checked
                           ? 'var(--md-sys-color-primary)'
-                          : 'var(--md-sys-color-on-surface-variant)',
-                        fontSize: 11,
-                        fontWeight: checked ? 700 : 500,
+                          : 'var(--md-sys-color-on-surface)',
+                        fontSize: 12,
                         cursor: 'pointer',
                         userSelect: 'none',
+                        transition: 'all 0.15s ease',
                       }}
                     >
                       <input
@@ -1839,7 +1839,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                         onChange={() => handleToggleScope(scope.id)}
                         style={{ accentColor: 'var(--md-sys-color-primary)', margin: 0 }}
                       />
-                      {scope.id}
+                      <span style={{ fontWeight: 600 }}>{scope.label}</span>
+                      <code style={{ fontSize: 10, opacity: 0.65 }}>({scope.id})</code>
                     </label>
                   );
                 })}
