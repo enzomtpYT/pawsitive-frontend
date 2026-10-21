@@ -273,12 +273,16 @@ export const SyncService = {
       for (const cat of pullData.categories ?? []) {
         let name = cat.name;
         if (name.startsWith(E2eeService.payloadPrefix())) {
-          if (E2eeService.isUnlocked) {
-            try {
-              name = await E2eeService.decryptString(name);
-            } catch {
-              // keep as is
+          if (!E2eeService.isUnlocked) {
+            continue; // Vault locked: keep pre-existing local category
+          }
+          try {
+            name = await E2eeService.decryptString(name);
+            if (name.startsWith(E2eeService.payloadPrefix())) {
+              continue; // Decryption failed or yielded another envelope, keep local
             }
+          } catch {
+            continue;
           }
         }
         await LocalDatabase.upsertSyncedCategory({
@@ -292,12 +296,16 @@ export const SyncService = {
       for (const tag of pullData.custom_tags ?? []) {
         let name = tag.name;
         if (name.startsWith(E2eeService.payloadPrefix())) {
-          if (E2eeService.isUnlocked) {
-            try {
-              name = await E2eeService.decryptString(name);
-            } catch {
-              // keep as is
+          if (!E2eeService.isUnlocked) {
+            continue; // Vault locked: keep pre-existing local tag
+          }
+          try {
+            name = await E2eeService.decryptString(name);
+            if (name.startsWith(E2eeService.payloadPrefix())) {
+              continue;
             }
+          } catch {
+            continue;
           }
         }
         await LocalDatabase.upsertSyncedTag({

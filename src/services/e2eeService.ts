@@ -290,6 +290,10 @@ class E2eeServiceImpl {
    */
   async createVault(passphrase: string): Promise<RecoveryKit> {
     if (passphrase.length < 8) throw new Error('Passphrase must be at least 8 characters');
+    const existingReg = await this.fetchRegistry();
+    if (existingReg && existingReg.slots && existingReg.slots.some((s) => s.slot === 'phrase')) {
+      throw new Error('An end-to-end encryption vault already exists on this account. Unlock or link with your passphrase instead.');
+    }
     const dek = await crypto.subtle.generateKey(
       { name: 'AES-GCM', length: 256 },
       true,
@@ -600,7 +604,12 @@ class E2eeServiceImpl {
   async decryptString(ciphertext: string): Promise<string> {
     if (!ciphertext.startsWith(PAYLOAD_PREFIX)) return ciphertext;
     if (!this.dek) throw new Error('Vault is locked');
-    return aesDecrypt(this.dek, ciphertext.slice(PAYLOAD_PREFIX.length));
+    let current = ciphertext;
+    for (let i = 0; i < 5; i++) {
+      if (!current.startsWith(PAYLOAD_PREFIX)) break;
+      current = await aesDecrypt(this.dek, current.slice(PAYLOAD_PREFIX.length));
+    }
+    return current;
   }
 
   async encryptPhotoBytes(bytes: Uint8Array): Promise<Uint8Array> {
