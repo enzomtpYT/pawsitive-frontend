@@ -7,7 +7,7 @@
 
 ## 1. Project Identity & Architecture Mandate
 
-- **Project Name**: **Pawsitive Web Dashboard** (`pawsitive-frontend` / `pawsitive-web`).
+- **Project Name**: **Pawsitive Web Dashboard**.
 - **Core Role**: Official Material Design 3 Web Client for **Pawsitive**, delivering 100% feature parity with the Android mobile app (`App/`) and syncing via Last-Write-Wins (LWW) delta synchronization with `Backend/`.
 - **TypeScript & React Standards**: Strictly **TypeScript 5.7+** and **React 19+**. All components, hooks, and services must maintain full strict type-safety with zero implicit `any`.
 - **Submodule Coordination**: `Frontend/` is an independent Git submodule wired to `https://github.com/enzomtpYT/pawsitive-frontend`. Commit changes inside `Frontend/` first with Conventional Commits before updating the parent monorepo pointer.
@@ -19,15 +19,15 @@
 Under NO circumstances may an AI agent introduce or suggest any of the following:
 
 1. **NO Ad Networks or Trackers**: Strictly forbid Google Analytics, Google Tag Manager, Facebook Pixel, Hotjar, Sentry, or third-party phone-home telemetry.
-2. **NO Commercial Paywalls or Upsells**: All features (custom palettes, unlimited tags, advanced analytics, cloud sync) are 100% free and unlocked.
+2. **NO Commercial Paywalls or Upsells**: All features (custom palettes, unlimited tags, advanced analytics, cloud sync, E2EE) are 100% free and unlocked.
 3. **Local-First & Offline Resilience**: The application must run against local IndexedDB (`idb`). Network loss must never crash the UI or block logging day entries.
 4. **No Hardcoded Credentials**:
-   - Never commit API keys, personal access tokens, or client secrets in source files.
+   - Never commit API keys, personal access tokens (`paw_pat_...`), or client secrets in source files.
    - OIDC credentials and endpoints must load from configuration or user input.
 
 ---
 
-## 3. Local-First & Synchronization Invariants
+## 3. Local-First, Synchronization & E2EE Invariants
 
 The web client operates on a **Local-First Architecture** with browser IndexedDB (`pawsitive_web_db`) as the local source of truth:
 
@@ -45,6 +45,14 @@ The web client operates on a **Local-First Architecture** with browser IndexedDB
   - Only overwrite local records when `incoming.updated_at >= local.updated_at`.
 - **Blank Account Initial State**:
   - When logging into a brand-new account from the web UI, do NOT generate synthetic starter categories or dummy tags; initialize blank and populate via user creation or incoming sync.
+
+### End-to-End Encryption (E2EE) Rules
+- **AES-256-GCM WebCrypto**: When E2EE is enabled, encrypt sensitive day entry payload fields (notes) using AES-256-GCM via `cryptoService.ts`.
+- **No Double Encryption Shield**: Check if the payload already contains a serialized ciphertext envelope (`{"ciphertext":...}`) before encrypting. Never encrypt over an already encrypted string.
+- **Key Recovery & Modal**:
+  - Check user E2EE status and slots on startup or login (`GET /api/v1/e2ee/slots`).
+  - If E2EE is enabled but the browser lacks the unlocked DEK, immediately present `VaultUnlockModal` so the user is prompted to enter their passphrase.
+  - Multi-device sync uses slot enrollment. Overwriting an existing phrase slot returns `409 Conflict` unless explicit user confirmation triggers `force_reset=true`.
 
 ---
 
@@ -80,12 +88,14 @@ Frontend/
 │   │   ├── DiaryView.tsx            # Chronological diary timeline
 │   │   ├── HeartRateView.tsx        # Wearable real-time heart rate stream monitor
 │   │   ├── MoodIcon.tsx             # Vector mood SVG renderer
-│   │   ├── SettingsView.tsx         # Theme, palette builder, categories, sync, backup
-│   │   └── StatsView.tsx            # Streaks, weekday breakdown, emotion curves
+│   │   ├── SettingsView.tsx         # Theme, palette builder, categories, sync, E2EE
+│   │   ├── StatsView.tsx            # Streaks, weekday breakdown, emotion curves
+│   │   └── VaultUnlockModal.tsx     # E2EE passphrase unlock & key recovery dialog
 │   ├── db/
 │   │   └── localDatabase.ts         # IndexedDB schema (idb) & CRUD operations
 │   ├── services/
 │   │   ├── authService.ts           # VoidAuth OIDC (PKCE), PAT & token storage
+│   │   ├── cryptoService.ts         # WebCrypto AES-256-GCM & PBKDF2 encryption engine
 │   │   └── syncService.ts           # LWW push/pull sync engine & photo uploader
 │   ├── styles/
 │   │   └── m3-theme.css             # Material 3 design tokens & theme classes
@@ -98,13 +108,15 @@ Frontend/
 │   └── main.tsx                     # React 19 root bootstrap & CSS entry
 ├── public/                          # Static assets & icons
 ├── package.json                     # Dependencies, scripts (lint, typecheck, deadcode, check)
+├── tsconfig.json                    # Strict TypeScript compiler options
+├── vite.config.ts                   # Vite build configuration
 └── README.md                        # Project documentation
 ```
 
 ### Architectural Boundaries
 1. **Components (`components/`)**: Declarative React UI. Keep business logic and IndexedDB access encapsulated inside `localDatabase.ts` or `services/`.
 2. **Database (`db/`)**: The single local persistence interface. All reads/writes happen through `LocalDatabase`.
-3. **Services (`services/`)**: Coordinate network calls (`fetch`), OAuth/OIDC state, and LWW sync operations.
+3. **Services (`services/`)**: Coordinate network calls (`fetch`), OAuth/OIDC state, encryption, and LWW sync operations.
 4. **Types (`types/`)**: Shared interfaces and data contracts matching backend schemas.
 
 ---

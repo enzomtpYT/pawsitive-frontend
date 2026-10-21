@@ -1,4 +1,4 @@
-# Pawsitive Web Dashboard 🌐 (`pawsitive-frontend`)
+# Pawsitive Web Dashboard 🌐
 
 [![React](https://img.shields.io/badge/React-19.0+-61DAFB?logo=react&logoColor=black)](https://react.dev)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.7+-3178C6?logo=typescript&logoColor=white)](https://typescriptlang.org)
@@ -8,7 +8,7 @@
 [![Tooling](https://img.shields.io/badge/Tooling-oxlint%20%2B%20knip%20%2B%20tsc-2E7D32)](https://github.com/oxc-project/oxc)
 [![License](https://img.shields.io/badge/License-Proprietary-red)]()
 
-> High-performance, local-first Material Design 3 web client for **Pawsitive**, featuring complete feature parity with the Android mobile app, locked VoidAuth OIDC authentication, Last-Write-Wins (LWW) delta synchronization with the FastAPI backend, and real-time wearable heart-rate monitoring.
+> High-performance, local-first Material Design 3 web client for **Pawsitive**, featuring complete feature parity with the Android mobile app, locked VoidAuth OIDC authentication, Last-Write-Wins (LWW) delta synchronization with the FastAPI backend, Zero-Knowledge End-to-End Encryption (E2EE), and real-time wearable heart-rate monitoring.
 
 ---
 
@@ -31,9 +31,11 @@
 graph TD
     subgraph Browser ["Pawsitive Web Client (./Frontend)"]
         Gate["AuthGate (VoidAuth OIDC / PAT Token)"]
+        UnlockModal["Vault Unlock Modal (E2EE Key Recovery)"]
         UI["M3 UI Layer (@material/web, Navigation, Sheets, Grids)"]
         LocalDB[("Local IndexedDB (pawsitive_web_db)")]
         Sync["Sync Engine (LWW Push/Pull Delta Sync)"]
+        Crypto["WebCrypto Engine (AES-256-GCM + PBKDF2)"]
         HR["Wearable Heart Rate Hub"]
     end
 
@@ -43,19 +45,23 @@ graph TD
         OIDC["VoidAuth Identity Provider"]
     end
 
-    Gate -->|Authenticate PKCE| OIDC
-    Gate -->|Unlock UI| UI
-    UI <-->|Local Read / Write| LocalDB
-    LocalDB -->|Dirty Bit Check| Sync
-    Sync <-->|Delta Sync| FastAPI
-    HR -.->|WebSocket / Scoped Stream| FastAPI
+    Gate -->|"Authenticate PKCE"| OIDC
+    Gate -->|"Unlock UI"| UI
+    Gate -->|"Check E2EE Status"| UnlockModal
+    UnlockModal -->|"Derive & Cache DEK"| Crypto
+    UI <-->|"Local Read / Write"| LocalDB
+    LocalDB -->|"Dirty Bit Check"| Sync
+    Sync <-->|"Encrypt / Decrypt Payload"| Crypto
+    Sync <-->|"Delta Sync"| FastAPI
+    HR -.->|"WebSocket / Scoped Stream"| FastAPI
     FastAPI --> Postgres
 ```
 
 1. **Local-First Single Source of Truth**: All actions (logging daily scores, creating categories, updating notes) write directly to browser IndexedDB (`pawsitive_web_db`). The application works seamlessly offline.
 2. **Deterministic Last-Write-Wins (LWW)**: Local mutations are marked with `is_synced: false` and synced incrementally with the backend using millisecond UTC timestamps.
-3. **Official Material Design 3**: Built using Google's official `@material/web` component suite with dynamic theme tokens, smooth ripple effects, and full accessibility support.
-4. **Adaptive Form Factors**: Responsive design specifically optimized for desktop monitors (including 4K), tablets, and mobile smartphones.
+3. **Zero-Knowledge End-to-End Encryption**: Optional AES-256-GCM encryption protects day entry notes and habit payloads. Data is encrypted in the browser before transmission and decrypted upon retrieval.
+4. **Official Material Design 3**: Built using Google's official `@material/web` component suite with dynamic theme tokens, smooth ripple effects, and full accessibility support.
+5. **Adaptive Form Factors**: Responsive design specifically optimized for desktop monitors (including 4K), tablets, and mobile smartphones.
 
 ---
 
@@ -84,11 +90,16 @@ graph TD
 - **Interactive Palette Builder**: Craft custom 5-color palettes with real-time gradient previews, saved directly to persistent storage.
 - **Theme Modes**: Fluid Light Mode, Dark Mode, and true-black **AMOLED Mode**.
 
+### 🔐 Zero-Knowledge End-to-End Encryption
+- **Client-Side AES-256-GCM**: Encryption keys never leave the browser in plaintext.
+- **Passphrase-Protected DEK**: The Data Encryption Key is protected with PBKDF2 key derivation and stored as an encrypted slot on the backend.
+- **Automatic Unlock Modal**: When logging into an E2EE-enabled account from a new browser, the `VaultUnlockModal` prompts for the vault passphrase to unlock encrypted historical entries.
+
 ### 💓 Wearable Heart Rate & Telemetry Hub
 - Pre-configured monitoring hub ready to stream live heart rate data over WebSockets or HTTP using standard telemetry endpoints (`heart_rate:read`, `heart_rate:write`).
 
 ### 🔒 Locked VoidAuth OIDC Gate
-- Locks access to authenticated users via self-hosted **VoidAuth** (`https://auth.example.com`) using secure PKCE (`S256`), or Scoped Personal Access Tokens (`hp_pat_...`).
+- Locks access to authenticated users via self-hosted **VoidAuth** (`https://auth.example.com`) using secure PKCE (`S256`), or Scoped Personal Access Tokens (`paw_pat_...`).
 
 ---
 
@@ -104,13 +115,15 @@ Frontend/
 │   │   ├── DiaryView.tsx            # Chronological diary timeline
 │   │   ├── HeartRateView.tsx        # Wearable real-time heart rate monitor
 │   │   ├── MoodIcon.tsx             # Vector mood SVG renderer
-│   │   ├── SettingsView.tsx         # Appearance, palette creator, sync, backup
-│   │   └── StatsView.tsx            # Analytics, streaks, weekday breakdown
+│   │   ├── SettingsView.tsx         # Appearance, palette creator, sync, backup, E2EE
+│   │   ├── StatsView.tsx            # Analytics, streaks, weekday breakdown
+│   │   └── VaultUnlockModal.tsx     # E2EE passphrase unlock & key recovery dialog
 │   ├── db/
 │   │   └── localDatabase.ts         # IndexedDB wrapper (idb) for local persistence
 │   ├── services/
 │   │   ├── authService.ts           # VoidAuth OIDC, PAT authentication & token cache
-│   │   └── syncService.ts           # LWW delta push/pull sync engine
+│   │   ├── cryptoService.ts         # WebCrypto AES-256-GCM & PBKDF2 encryption engine
+│   │   └── syncService.ts           # LWW delta push/pull sync engine with E2EE
 │   ├── styles/
 │   │   └── m3-theme.css             # Material 3 CSS tokens, AMOLED & responsive styles
 │   ├── theme/
@@ -139,11 +152,12 @@ Local storage is managed by browser IndexedDB via the lightweight [`idb`](https:
 - `custom_tags`: User-created tags associated with parent categories.
 - `custom_palettes`: User-crafted 5-score color palettes.
 - `reminders`: Configured daily reminder times and messages.
-- `settings`: Local appearance and sync preferences.
+- `settings`: Local appearance, sync, and E2EE preferences.
 
 ### Synchronization Protocol
-- **Incremental Push**: Scans IndexedDB for records with `is_synced === false` and pushes them via `POST /api/v1/sync/push`.
+- **Incremental Push**: Scans IndexedDB for records with `is_synced === false`, optionally encrypts notes with AES-256-GCM, and pushes them via `POST /api/v1/sync/push`.
 - **Delta Pull**: Requests changes since the last sync checkpoint via `GET /api/v1/sync/pull?since={timestamp}` and updates local records if incoming `updated_at >= local.updated_at`.
+- **Key Recovery**: Automatically verifies E2EE slots via `GET /api/v1/e2ee/slots` on startup and triggers `VaultUnlockModal` if a passphrase unwrap is needed.
 
 ---
 
@@ -206,8 +220,9 @@ docker run -p 80:80 pawsitive-frontend
 
 1. **Zero External Surveillance**: No analytics, tracking pixels, or third-party advertising SDKs.
 2. **PKCE OIDC Standard**: VoidAuth login uses Authorization Code flow with Proof Key for Code Exchange (`S256`), preventing token interception.
-3. **Client-Side Data Ownership**: Full JSON backup export and import compatibility ensures you can download and preserve your complete diary and habit history anytime.
+3. **End-to-End Encryption**: Optional zero-knowledge AES-256-GCM encryption keeps sensitive journal entries unreadable by host administrators or cloud providers.
+4. **Client-Side Data Ownership**: Full JSON backup export and import compatibility ensures you can download and preserve your complete diary and habit history anytime.
 
 ---
 
-*Part of the [HealthPlatform](https://github.com/enzomtpYT/pawsitive) open health ecosystem.*
+*Part of the [Pawsitive](https://github.com/enzomtpYT/pawsitive) open health ecosystem.*
