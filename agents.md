@@ -54,6 +54,15 @@ The web client operates on a **Local-First Architecture** with browser IndexedDB
   - If E2EE is enabled but the browser lacks the unlocked DEK, immediately present `VaultUnlockModal` so the user is prompted to enter their passphrase.
   - Multi-device sync uses slot enrollment. Overwriting an existing phrase slot returns `409 Conflict` unless explicit user confirmation triggers `force_reset=true`.
 
+### Versioning & Compatibility Handshake Invariants
+- **Settings Version Footer**:
+  - The bottom of `SettingsView.tsx` must always render the app version footer.
+  - Checks `/health` against the backend to compare `min_client_version` and `protocol_version`.
+  - Displays a pill badge indicating compatibility: **Compatible**, **Update Required**, or **Offline / Standalone**.
+- **Personal Access Tokens Scopes**:
+  - Token creation UI exposes the 5 consolidated intent-based scopes (`telemetry:write`, `telemetry:read`, `diary:read`, `diary:sync`, `backup:export`) plus full admin access (`*`).
+  - Never expose backend internal micro-scopes (e.g. `slots:read`, `media:write`) directly to users.
+
 ---
 
 ## 4. Design System & Material 3 (Material You)

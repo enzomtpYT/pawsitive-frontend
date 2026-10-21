@@ -98,8 +98,20 @@ graph TD
 ### 💓 Wearable Heart Rate & Telemetry Hub
 - Pre-configured monitoring hub ready to stream live heart rate data over WebSockets or HTTP using standard telemetry endpoints (`heart_rate:read`, `heart_rate:write`).
 
-### 🔒 Locked VoidAuth OIDC Gate
+### 🔒 Locked VoidAuth OIDC Gate & Personal Access Tokens
 - Locks access to authenticated users via self-hosted **VoidAuth** (`https://auth.example.com`) using secure PKCE (`S256`), or Scoped Personal Access Tokens (`paw_pat_...`).
+- **5 Intent-Based Token Scopes**:
+  - `telemetry:write`: Ingest live wearable heart rate & sensor data. Zero diary access.
+  - `telemetry:read`: Read real-time and historical heart rate data.
+  - `diary:read`: Read-only access to entries, mood tags, photos, and E2EE key slots.
+  - `diary:sync`: Full two-way sync for entries, photos, taxonomy, settings, and E2EE key slots.
+  - `backup:export`: Export complete encrypted account backup archives.
+  - `*`: Full administrative account access (including creating/revoking tokens).
+
+### 🏷️ Versioning & Compatibility Handshake
+- The Settings view features a persistent **Version Footer**:
+  - Displays local client version (`v1.0.0`) alongside backend version and live compatibility status.
+  - Live status indicator: **Compatible** (server matches/supports client protocol), **Update Required** (server requires a newer client), or **Offline / Standalone**.
 
 ---
 
