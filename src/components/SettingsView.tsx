@@ -197,6 +197,27 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [createdRawToken, setCreatedRawToken] = useState<string | null>(null);
   const [tokenStatus, setTokenStatus] = useState<string | null>(null);
   const [backupStatus, setBackupStatus] = useState<string | null>(null);
+  // Version & Server Compatibility
+  const [serverCompat, setServerCompat] = useState<{
+    reachable: boolean;
+    serverVersion?: string;
+    protocolVersion?: number;
+    status: 'match' | 'compatible' | 'incompatible' | 'offline';
+    details: string;
+  } | null>(null);
+  const [isCheckingCompat, setIsCheckingCompat] = useState(false);
+
+  const checkCompat = async () => {
+    setIsCheckingCompat(true);
+    const res = await SyncService.checkServerCompatibility();
+    setServerCompat(res);
+    setIsCheckingCompat(false);
+  };
+
+  useEffect(() => {
+    checkCompat();
+  }, []);
+
 
   // E2EE vault (and how it reacts after every enable/unlock/disable action)
   const vaultStatus = useSyncExternalStore(
@@ -2149,6 +2170,140 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </p>
           )}
         </div>
+      </div>
+
+      {/* Application Version & Server Compatibility Footer */}
+      <div
+        style={{
+          marginTop: 8,
+          marginBottom: 24,
+          display: 'flex',
+          flexDirection: 'column',
+          alignItems: 'center',
+          justifyContent: 'center',
+          gap: 8,
+          padding: '16px 12px',
+          borderRadius: 16,
+          background: 'rgba(255, 255, 255, 0.02)',
+          border: '1px solid rgba(255, 255, 255, 0.05)',
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <span
+            style={{
+              fontWeight: 700,
+              fontSize: 13,
+              letterSpacing: '0.02em',
+              color: 'var(--md-sys-color-on-surface)',
+            }}
+          >
+            Pawsitive Web v1.0.0
+          </span>
+          <span
+            style={{
+              display: 'inline-block',
+              width: 4,
+              height: 4,
+              borderRadius: '50%',
+              background: 'var(--md-sys-color-outline)',
+              opacity: 0.5,
+            }}
+          />
+          <span
+            style={{
+              fontSize: 12,
+              color: 'var(--md-sys-color-on-surface-variant)',
+            }}
+          >
+            Protocol v1
+          </span>
+        </div>
+
+        {serverCompat && (
+          <div
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 6,
+              padding: '4px 10px',
+              borderRadius: 999,
+              fontSize: 11.5,
+              fontWeight: 600,
+              background:
+                serverCompat.status === 'match'
+                  ? 'rgba(102, 187, 106, 0.14)'
+                  : serverCompat.status === 'compatible'
+                    ? 'rgba(251, 140, 0, 0.14)'
+                    : serverCompat.status === 'incompatible'
+                      ? 'rgba(239, 83, 80, 0.16)'
+                      : 'rgba(255, 255, 255, 0.06)',
+              color:
+                serverCompat.status === 'match'
+                  ? '#66bb6a'
+                  : serverCompat.status === 'compatible'
+                    ? '#fb8c00'
+                    : serverCompat.status === 'incompatible'
+                      ? 'var(--md-sys-color-error)'
+                      : 'var(--md-sys-color-outline)',
+              border: `1px solid ${
+                serverCompat.status === 'match'
+                  ? 'rgba(102, 187, 106, 0.3)'
+                  : serverCompat.status === 'compatible'
+                    ? 'rgba(251, 140, 0, 0.3)'
+                    : serverCompat.status === 'incompatible'
+                      ? 'rgba(239, 83, 80, 0.3)'
+                      : 'rgba(255, 255, 255, 0.1)'
+              }`,
+            }}
+            title={serverCompat.details}
+          >
+            <span className="material-symbols-rounded" style={{ fontSize: 14 }}>
+              {serverCompat.status === 'match'
+                ? 'check_circle'
+                : serverCompat.status === 'compatible'
+                  ? 'sync_problem'
+                  : serverCompat.status === 'incompatible'
+                    ? 'cancel'
+                    : 'cloud_off'}
+            </span>
+            <span>
+              {serverCompat.reachable
+                ? `Server v${serverCompat.serverVersion} (${
+                    serverCompat.status === 'match'
+                      ? 'Matched'
+                      : serverCompat.status === 'compatible'
+                        ? 'Compatible'
+                        : 'Mismatched'
+                  })`
+                : 'Server Unreachable (Offline Mode)'}
+            </span>
+            <button
+              type="button"
+              onClick={checkCompat}
+              disabled={isCheckingCompat}
+              style={{
+                background: 'transparent',
+                border: 'none',
+                color: 'inherit',
+                cursor: 'pointer',
+                padding: 0,
+                display: 'inline-flex',
+                alignItems: 'center',
+                marginLeft: 4,
+              }}
+              title="Refresh compatibility status"
+            >
+              <span
+                className="material-symbols-rounded"
+                style={{
+                  fontSize: 13,
+                }}
+              >
+                refresh
+              </span>
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );

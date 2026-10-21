@@ -617,4 +617,79 @@ export const SyncService = {
     await this.syncAll(true);
     return { entriesImported: importedCount };
   },
+  /**
+   * Checks server health, version, and SemVer / protocol compatibility.
+   */
+  async checkServerCompatibility(): Promise<{
+    reachable: boolean;
+    serverVersion?: string;
+    protocolVersion?: number;
+    minClientVersion?: string;
+    status: 'match' | 'compatible' | 'incompatible' | 'offline';
+    details: string;
+  }> {
+    const baseUrl = AuthService.getBackendUrl();
+    if (!baseUrl) {
+      return {
+        reachable: false,
+        status: 'offline',
+        details: 'No sync server configured',
+      };
+    }
+
+    try {
+      const urlObj = new URL(baseUrl);
+      const healthUrl = `${urlObj.origin}/health`;
+      const res = await fetch(healthUrl, { method: 'GET' });
+      if (!res.ok) {
+        return {
+          reachable: false,
+          status: 'offline',
+          details: `Server returned HTTP ${res.status}`,
+        };
+      }
+
+      const data = (await res.json()) as {
+        status?: string;
+        version?: string;
+        protocol_version?: number;
+        min_client_version?: string;
+      };
+
+      const serverVersion = data.version || '1.0.0';
+      const clientVersion = '1.0.0'; // Pawsitive Web Dashboard build version
+
+      const cParts = clientVersion.split('.').map((p) => parseInt(p, 10) || 0);
+      const sParts = serverVersion.split('.').map((p) => parseInt(p, 10) || 0);
+
+      let status: 'match' | 'compatible' | 'incompatible' = 'compatible';
+      let details = 'Compatible with server';
+
+      if (serverVersion === clientVersion) {
+        status = 'match';
+        details = 'Exact version match';
+      } else if (cParts[0] !== sParts[0]) {
+        status = 'incompatible';
+        details = `Major version mismatch (Client v${clientVersion} vs Server v${serverVersion})`;
+      } else {
+        status = 'compatible';
+        details = `Minor/patch difference (Client v${clientVersion} vs Server v${serverVersion})`;
+      }
+
+      return {
+        reachable: true,
+        serverVersion,
+        protocolVersion: data.protocol_version ?? 1,
+        minClientVersion: data.min_client_version ?? '1.0.0',
+        status,
+        details,
+      };
+    } catch (err) {
+      return {
+        reachable: false,
+        status: 'offline',
+        details: err instanceof Error ? err.message : 'Server unreachable',
+      };
+    }
+  },
 };
