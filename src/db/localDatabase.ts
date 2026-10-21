@@ -172,6 +172,16 @@ export const LocalDatabase = {
   async saveCategory(cat: TagCategory): Promise<TagCategory> {
     const db = await getDB();
     const all = await db.getAll('categories');
+    const existing = all.find(
+      (c) =>
+        !c.is_deleted &&
+        (c.name || '').trim().toLowerCase() === (cat.name || '').trim().toLowerCase() &&
+        (c.type === cat.type || (!c.type && !cat.type)),
+    );
+    if (existing) {
+      return existing;
+    }
+
     const maxSort = all.reduce((max, c) => Math.max(max, c.sort_order ?? 0), -1);
     const updated: TagCategory = {
       ...cat,
@@ -235,6 +245,17 @@ export const LocalDatabase = {
 
   async saveTag(tag: TagItem): Promise<TagItem> {
     const db = await getDB();
+    const all = await db.getAll('tags');
+    const existing = all.find(
+      (t) =>
+        !t.is_deleted &&
+        t.category_id === tag.category_id &&
+        (t.name || '').trim().toLowerCase() === (tag.name || '').trim().toLowerCase(),
+    );
+    if (existing) {
+      return existing;
+    }
+
     const updated: TagItem = {
       ...tag,
       updated_at: Date.now(),
@@ -257,14 +278,182 @@ export const LocalDatabase = {
     _isDirty = true;
   },
 
+  /**
+   * Deletes a tag by ID and marks any duplicate tags in the same category
+   * with the same case-insensitive name as deleted, preventing ghost duplicates.
+   */
+  async deleteTagAndDuplicates(id: string): Promise<void> {
+    const db = await getDB();
+    const existing = await db.get('tags', id);
+    if (!existing) return;
+    const now = Date.now();
+    existing.is_deleted = true;
+    existing.updated_at = now;
+    existing.is_synced = false;
+    await db.put('tags', existing);
+
+    const all = await db.getAll('tags');
+    const nameLower = (existing.name || '').trim().toLowerCase();
+    for (const other of all) {
+      if (
+        other.id !== id &&
+        !other.is_deleted &&
+        other.category_id === existing.category_id &&
+        (other.name || '').trim().toLowerCase() === nameLower
+      ) {
+        other.is_deleted = true;
+        other.updated_at = now;
+        other.is_synced = false;
+        await db.put('tags', other);
+      }
+    }
+    _isDirty = true;
+  },
+
   async upsertSyncedTag(incoming: TagItem): Promise<boolean> {
     const db = await getDB();
     const local = await db.get('tags', incoming.id);
-    if (!local || incoming.updated_at >= local.updated_at) {
-      await db.put('tags', { ...incoming, is_synced: true });
-      return true;
+    if (local && incoming.updated_at < local.updated_at) {
+      return false;
     }
-    return false;
+    if (!incoming.is_deleted) {
+      const all = await db.getAll('tags');
+      const dups = all.filter(
+        (t) =>
+          t.id !== incoming.id &&
+          !t.is_deleted &&
+          t.category_id === incoming.category_id &&
+          (t.name || '').trim().toLowerCase() === (incoming.name || '').trim().toLowerCase(),
+      );
+      for (const d of dups) {
+        d.is_deleted = true;
+        d.updated_at = incoming.updated_at;
+        d.is_synced = true;
+        await db.put('tags', d);
+      }
+    }
+    await db.put('tags', { ...incoming, is_synced: true });
+    return true;
+  },
+
+  /**
+   * Auto-deduplicates categories, custom tags, and entry tags/emotions.
+   * Merges duplicate items to a single canonical record and marks redundant
+   * items as deleted to keep synchronization clean across devices.
+   */
+  async deduplicateData(): Promise<{
+    tagsRemoved: number;
+    categoriesRemoved: number;
+    entriesCleaned: number;
+  }> {
+    const db = await getDB();
+    let tagsRemoved = 0;
+    let categoriesRemoved = 0;
+    let entriesCleaned = 0;
+    const now = Date.now();
+
+    // 1. Deduplicate categories: group active categories by lower(trim(name))
+    const allCats = await db.getAll('categories');
+    const catGroups = new Map<string, TagCategory[]>();
+    for (const c of allCats) {
+      if (c.is_deleted) continue;
+      const key = (c.name || '').trim().toLowerCase();
+      if (!key) continue;
+      const list = catGroups.get(key) || [];
+      list.push(c);
+      catGroups.set(key, list);
+    }
+
+    const catIdRemap = new Map<string, string>(); // oldCatId -> canonicalCatId
+    for (const [, group] of catGroups) {
+      if (group.length <= 1) continue;
+      // Prefer standard IDs (e.g. 'cat_activities', 'cat_emotions'), then lowest sort_order
+      group.sort((a, b) => {
+        const aDefault = a.id.startsWith('cat_') ? 1 : 0;
+        const bDefault = b.id.startsWith('cat_') ? 1 : 0;
+        if (aDefault !== bDefault) return bDefault - aDefault;
+        return (a.sort_order ?? 0) - (b.sort_order ?? 0);
+      });
+      const canonical = group[0];
+      for (let i = 1; i < group.length; i++) {
+        const dup = group[i];
+        catIdRemap.set(dup.id, canonical.id);
+        dup.is_deleted = true;
+        dup.updated_at = now;
+        dup.is_synced = false;
+        await db.put('categories', dup);
+        categoriesRemoved++;
+      }
+    }
+
+    // 2. Remap tags pointing to merged categories, then deduplicate tags
+    const allTags = await db.getAll('tags');
+    for (const t of allTags) {
+      if (catIdRemap.has(t.category_id)) {
+        t.category_id = catIdRemap.get(t.category_id)!;
+        t.updated_at = now;
+        t.is_synced = false;
+        await db.put('tags', t);
+      }
+    }
+
+    const tagGroups = new Map<string, TagItem[]>();
+    for (const t of allTags) {
+      if (t.is_deleted) continue;
+      const catKey = t.category_id || '';
+      const nameKey = (t.name || '').trim().toLowerCase();
+      if (!nameKey) continue;
+      const key = `${catKey}:::${nameKey}`;
+      const list = tagGroups.get(key) || [];
+      list.push(t);
+      tagGroups.set(key, list);
+    }
+
+    for (const [, group] of tagGroups) {
+      if (group.length <= 1) continue;
+      // Prefer already synced tag or oldest created
+      group.sort((a, b) => {
+        if (a.is_synced !== b.is_synced) return a.is_synced ? -1 : 1;
+        return (a.created_at ?? 0) - (b.created_at ?? 0);
+      });
+      for (let i = 1; i < group.length; i++) {
+        const dup = group[i];
+        dup.is_deleted = true;
+        dup.updated_at = now;
+        dup.is_synced = false;
+        await db.put('tags', dup);
+        tagsRemoved++;
+      }
+    }
+
+    // 3. Deduplicate tags and emotions in entries
+    const allEntries = await db.getAll('entries');
+    for (const entry of allEntries) {
+      let modified = false;
+      if (Array.isArray(entry.tags) && entry.tags.length > 1) {
+        const unique = Array.from(new Set(entry.tags.map((s) => s.trim()).filter(Boolean)));
+        if (unique.length !== entry.tags.length) {
+          entry.tags = unique;
+          modified = true;
+        }
+      }
+      if (Array.isArray(entry.emotions) && entry.emotions.length > 1) {
+        const unique = Array.from(new Set(entry.emotions.map((s) => s.trim()).filter(Boolean)));
+        if (unique.length !== entry.emotions.length) {
+          entry.emotions = unique;
+          modified = true;
+        }
+      }
+      if (modified) {
+        entry.updated_at = now;
+        entry.is_synced = false;
+        await db.put('entries', entry);
+        entriesCleaned++;
+      }
+    }
+
+    _isDirty = true;
+    return { tagsRemoved, categoriesRemoved, entriesCleaned };
   },
 
   // --- Custom Palettes ---

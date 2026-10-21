@@ -40,6 +40,7 @@ interface SettingsViewProps {
   onReorderCategories: (orderedIds: string[]) => Promise<void>;
   onSyncNow: (forceFull?: boolean) => Promise<void>;
   onLogout: () => void;
+  onDeduplicate?: () => Promise<{ tagsRemoved: number; categoriesRemoved: number; entriesCleaned: number }>;
 }
 
 export const SettingsView: React.FC<SettingsViewProps> = ({
@@ -62,6 +63,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onReorderCategories,
   onSyncNow,
   onLogout,
+  onDeduplicate,
 }) => {
   const [newPalName, setNewPalName] = useState('');
   const [newPalColors, setNewPalColors] = useState<string[]>([
@@ -531,36 +533,56 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     URL.revokeObjectURL(url);
   };
 
+  const [dedupStatus, setDedupStatus] = useState<string | null>(null);
+  const [isDeduplicating, setIsDeduplicating] = useState(false);
+
+  const handleRunDeduplication = async () => {
+    setIsDeduplicating(true);
+    try {
+      const res = onDeduplicate
+        ? await onDeduplicate()
+        : await (async () => {
+            const r = await LocalDatabase.deduplicateData();
+            await onSyncNow(false);
+            return r;
+          })();
+      const parts: string[] = [];
+      if (res.tagsRemoved > 0) parts.push(`${res.tagsRemoved} duplicate tags merged`);
+      if (res.categoriesRemoved > 0) parts.push(`${res.categoriesRemoved} duplicate categories merged`);
+      if (res.entriesCleaned > 0) parts.push(`${res.entriesCleaned} entries cleaned`);
+      const msg =
+        parts.length > 0
+          ? `Auto-deduplication complete: ${parts.join(', ')}.`
+          : 'All tracking categories, activities, and emotions are already clean and unique!';
+      setDedupStatus(msg);
+      setTimeout(() => setDedupStatus(null), 5000);
+    } catch (err) {
+      setDedupStatus(`Deduplication failed: ${err instanceof Error ? err.message : String(err)}`);
+      setTimeout(() => setDedupStatus(null), 5000);
+    } finally {
+      setIsDeduplicating(false);
+    }
+  };
+
   const handleImportBackup = async (file: File) => {
     try {
       setBackupStatus('Importing backup...');
       const text = await file.text();
-      const data = JSON.parse(text);
-      if (Array.isArray(data.entries)) {
-        for (const e of data.entries) {
-          await LocalDatabase.saveEntry(e);
-        }
+      const res = await SyncService.importBackupJson(text);
+      if (onDeduplicate) {
+        await onDeduplicate();
+      } else {
+        await LocalDatabase.deduplicateData();
+        await onSyncNow(false);
       }
-      if (Array.isArray(data.categories)) {
-        for (const c of data.categories) {
-          await LocalDatabase.saveCategory(c);
-        }
-      }
-      if (Array.isArray(data.tags)) {
-        for (const t of data.tags) {
-          await LocalDatabase.saveTag(t);
-        }
-      }
-      if (Array.isArray(data.custom_palettes)) {
-        for (const p of data.custom_palettes) {
-          await LocalDatabase.saveCustomPalette(p);
-        }
-      }
-      await onSyncNow(false);
-      setBackupStatus('Backup imported successfully.');
-      setTimeout(() => setBackupStatus(null), 4000);
-    } catch {
-      setBackupStatus('Error: Invalid backup JSON file.');
+      const parts: string[] = [];
+      if (res.entriesImported > 0) parts.push(`${res.entriesImported} entries`);
+      if (res.tagsDeduplicated && res.tagsDeduplicated > 0) parts.push(`${res.tagsDeduplicated} duplicate tags merged`);
+      if (res.categoriesDeduplicated && res.categoriesDeduplicated > 0) parts.push(`${res.categoriesDeduplicated} categories merged`);
+      setBackupStatus(parts.length > 0 ? `Backup imported: ${parts.join(', ')}.` : 'Backup imported successfully.');
+      setTimeout(() => setBackupStatus(null), 5000);
+    } catch (err) {
+      setBackupStatus(`Error: ${err instanceof Error ? err.message : 'Invalid backup JSON file.'}`);
       setTimeout(() => setBackupStatus(null), 5000);
     }
   };
@@ -860,9 +882,49 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
       {/* Template Categories & Custom Tags Manager */}
       <div className="m3-card">
-        <h3 style={{ margin: '0 0 12px 0', fontSize: 17, fontWeight: 700 }}>
-          Tracking Categories &amp; Habits
-        </h3>
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            flexWrap: 'wrap',
+            gap: 10,
+            marginBottom: 12,
+          }}
+        >
+          <h3 style={{ margin: 0, fontSize: 17, fontWeight: 700 }}>
+            Tracking Categories &amp; Habits
+          </h3>
+          <button
+            type="button"
+            className="m3-btn-tonal"
+            onClick={handleRunDeduplication}
+            disabled={isDeduplicating}
+            style={{ fontSize: 13, display: 'inline-flex', alignItems: 'center', gap: 6 }}
+            title="Scan and merge duplicate activities, emotions, categories, and entries"
+          >
+            <span className="material-symbols-rounded" style={{ fontSize: 18 }}>
+              auto_fix_high
+            </span>
+            {isDeduplicating ? 'Deduplicating...' : 'Auto-Deduplicate'}
+          </button>
+        </div>
+        {dedupStatus && (
+          <div
+            style={{
+              padding: '8px 12px',
+              borderRadius: 8,
+              background: 'rgba(102, 187, 106, 0.12)',
+              border: '1px solid rgba(102, 187, 106, 0.3)',
+              color: 'var(--md-sys-color-primary)',
+              fontSize: 12.5,
+              fontWeight: 600,
+              marginBottom: 12,
+            }}
+          >
+            {dedupStatus}
+          </div>
+        )}
         <div
           style={{
             display: 'flex',
@@ -876,8 +938,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               (t) =>
                 !t.is_deleted &&
                 (t.category_id === cat.id ||
-                  t.name.toLowerCase() === cat.name.toLowerCase()),
+                  t.category_id?.toLowerCase() === cat.name.toLowerCase() ||
+                  t.category_id?.toLowerCase() === cat.id.toLowerCase()),
             );
+            const seenTagNames = new Set<string>();
+            const distinctCatTags = catTags.filter((t) => {
+              const key = (t.name || '').trim().toLowerCase();
+              if (!key || seenTagNames.has(key)) return false;
+              seenTagNames.add(key);
+              return true;
+            });
             const isEditing = editingCatId === cat.id;
             const isAddingTag = addingTagCatId === cat.id;
 
@@ -1138,9 +1208,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   cat.type === 'sport' ||
                   cat.type === 'nested') && (
                   <div>
-                    {catTags.length > 0 ? (
+                    {distinctCatTags.length > 0 ? (
                       <div className="chip-group">
-                        {catTags.map((t) => (
+                        {distinctCatTags.map((t) => (
                           <span
                             key={t.id}
                             className="tag-chip"

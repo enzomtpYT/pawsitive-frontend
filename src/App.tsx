@@ -613,9 +613,15 @@ export const App: React.FC = () => {
                   await handleTriggerSync(false);
                 }}
                 onDeleteTag={async (id) => {
-                  await LocalDatabase.deleteTag(id);
+                  await LocalDatabase.deleteTagAndDuplicates(id);
                   await reloadLocalState();
                   await handleTriggerSync(false);
+                }}
+                onDeduplicate={async () => {
+                  const res = await LocalDatabase.deduplicateData();
+                  await reloadLocalState();
+                  await handleTriggerSync(false);
+                  return res;
                 }}
                 onSaveReminder={handleSaveReminder}
                 onDeleteReminder={handleDeleteReminder}
