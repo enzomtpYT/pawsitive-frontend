@@ -324,6 +324,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       scopes: [
         { id: 'settings:read', label: 'Settings · read' },
         { id: 'settings:write', label: 'Settings · write' },
+        { id: 'e2ee:read', label: 'E2EE Vault · read key slots' },
+        { id: 'e2ee:write', label: 'E2EE Vault · write key slots' },
         { id: 'profile:read', label: 'Profile · read' },
       ],
     },
