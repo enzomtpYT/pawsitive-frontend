@@ -132,10 +132,15 @@ export const LocalDatabase = {
     _isDirty = true;
   },
 
-  async upsertSyncedEntry(incoming: DayEntry): Promise<boolean> {
+  async upsertSyncedEntry(incoming: DayEntry, force = false): Promise<boolean> {
     const db = await getDB();
     const local = await db.get('entries', incoming.date);
-    if (!local || incoming.updated_at >= local.updated_at) {
+    const shouldApply =
+      force ||
+      !local ||
+      incoming.updated_at >= local.updated_at ||
+      local.is_synced;
+    if (shouldApply) {
       await db.put('entries', {
         ...incoming,
         scores:

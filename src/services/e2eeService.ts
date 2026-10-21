@@ -600,7 +600,16 @@ class E2eeServiceImpl {
     if (!payloadStr.startsWith(PAYLOAD_PREFIX)) {
       throw new Error('Unknown payload format');
     }
-    const json = await aesDecrypt(this.dek, payloadStr.slice(PAYLOAD_PREFIX.length));
+    let current = payloadStr;
+    let json = '';
+    for (let i = 0; i < 5; i++) {
+      if (!current.startsWith(PAYLOAD_PREFIX)) {
+        json = current;
+        break;
+      }
+      json = await aesDecrypt(this.dek, current.slice(PAYLOAD_PREFIX.length));
+      current = json;
+    }
     return JSON.parse(json) as T;
   }
 

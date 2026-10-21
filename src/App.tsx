@@ -28,6 +28,7 @@ import { DiaryView } from './components/DiaryView';
 import { StatsView } from './components/StatsView';
 import { HeartRateView } from './components/HeartRateView';
 import { SettingsView } from './components/SettingsView';
+import { VaultUnlockModal } from './components/VaultUnlockModal';
 import { DayDetailPanel } from './components/DayDetailPanel';
 
 type NavTab = 'calendar' | 'diary' | 'stats' | 'heart_rate' | 'settings';
@@ -58,10 +59,26 @@ export const App: React.FC = () => {
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [showLogoutConfirm, setShowLogoutConfirm] = useState<boolean>(false);
   const [hasUnsyncedOnLogout, setHasUnsyncedOnLogout] = useState<boolean>(false);
+  const [showUnlockModal, setShowUnlockModal] = useState<boolean>(false);
   const vaultStatus = useSyncExternalStore(
     (cb) => E2eeService.subscribe(cb),
     () => E2eeService.status,
   );
+
+  useEffect(() => {
+    if (vaultStatus === 'locked' && !sessionStorage.getItem('pawsitive_vault_dismissed')) {
+      setShowUnlockModal(true);
+    } else if (vaultStatus !== 'locked') {
+      setShowUnlockModal(false);
+    }
+  }, [vaultStatus]);
+
+  const handleVaultUnlocked = async () => {
+    sessionStorage.removeItem('pawsitive_vault_dismissed');
+    await handleTriggerSync(true);
+    await reloadLocalState();
+    showToast('Vault unlocked! All entries synchronized.');
+  };
 
   const showToast = useCallback((msg: string) => {
     setToastMessage(msg);
@@ -503,7 +520,7 @@ export const App: React.FC = () => {
                 <button
                   type="button"
                   className="m3-btn-filled"
-                  onClick={() => setActiveTab('settings')}
+                  onClick={() => setShowUnlockModal(true)}
                   style={{ fontSize: 13, padding: '6px 14px' }}
                 >
                   Unlock Vault
@@ -742,6 +759,16 @@ export const App: React.FC = () => {
           </div>
         </div>
       )}
+
+      {/* Vault Unlock Popup Modal */}
+      <VaultUnlockModal
+        isOpen={showUnlockModal}
+        onClose={() => {
+          sessionStorage.setItem('pawsitive_vault_dismissed', 'true');
+          setShowUnlockModal(false);
+        }}
+        onUnlocked={handleVaultUnlocked}
+      />
 
       {/* Floating In-App Toast */}
       {toastMessage && (

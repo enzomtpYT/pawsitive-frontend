@@ -226,14 +226,15 @@ export const SyncService = {
               emotions: decryptedJournal.emotions,
               habits: decryptedJournal.habits,
               images: decryptedJournal.images,
-            });
+            }, forceFullPull);
             if (applied) pulledEntriesCount++;
-          } catch {
+          } catch (err) {
+            console.error('Failed to decrypt journal entry', entry.date, err);
             blockedEncrypted.push(entry);
           }
           continue;
         }
-        const applied = await LocalDatabase.upsertSyncedEntry(entry);
+        const applied = await LocalDatabase.upsertSyncedEntry(entry, forceFullPull);
         if (applied) pulledEntriesCount++;
       }
 
