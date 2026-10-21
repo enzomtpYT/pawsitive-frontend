@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { format } from 'date-fns';
 import '@material/web/button/filled-button.js';
 import '@material/web/button/filled-tonal-button.js';
@@ -58,6 +58,10 @@ export const App: React.FC = () => {
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [showLogoutConfirm, setShowLogoutConfirm] = useState<boolean>(false);
   const [hasUnsyncedOnLogout, setHasUnsyncedOnLogout] = useState<boolean>(false);
+  const vaultStatus = useSyncExternalStore(
+    (cb) => E2eeService.subscribe(cb),
+    () => E2eeService.status,
+  );
 
   const showToast = useCallback((msg: string) => {
     setToastMessage(msg);
@@ -333,6 +337,7 @@ export const App: React.FC = () => {
       <AuthGate
         onAuthenticated={async (loggedInUser) => {
           setUser(loggedInUser);
+          await E2eeService.boot();
           await reloadLocalState();
         }}
       />
@@ -456,6 +461,53 @@ export const App: React.FC = () => {
             {syncing && (
               <div style={{ marginBottom: 12 }}>
                 <md-linear-progress indeterminate />
+              </div>
+            )}
+
+            {vaultStatus === 'locked' && (
+              <div
+                style={{
+                  background: 'rgba(255, 179, 0, 0.12)',
+                  border: '1px solid rgba(255, 179, 0, 0.35)',
+                  borderRadius: 14,
+                  padding: '12px 16px',
+                  marginBottom: 16,
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 12,
+                  flexWrap: 'wrap',
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                  <span
+                    className="material-symbols-rounded"
+                    style={{ color: '#ffb300', fontSize: 24 }}
+                  >
+                    lock
+                  </span>
+                  <div>
+                    <div style={{ fontWeight: 700, fontSize: 13.5 }}>
+                      End-to-End Encryption is active on this account
+                    </div>
+                    <div
+                      style={{
+                        fontSize: 12,
+                        color: 'var(--md-sys-color-on-surface-variant)',
+                      }}
+                    >
+                      Your journal is locked on this browser. Unlock with your passphrase to decrypt and view all entries.
+                    </div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className="m3-btn-filled"
+                  onClick={() => setActiveTab('settings')}
+                  style={{ fontSize: 13, padding: '6px 14px' }}
+                >
+                  Unlock Vault
+                </button>
               </div>
             )}
 

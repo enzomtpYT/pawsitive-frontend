@@ -153,11 +153,28 @@ class E2eeServiceImpl {
    * vault exists but no DEK is in memory yet, 'off' when there is no vault.
    */
   async boot(): Promise<VaultStatus> {
+    if (!AuthService.isAuthenticated()) {
+      this.setStatus('off');
+      return 'off';
+    }
     try {
       const registry = await this.fetchRegistry();
-      this.setStatus(this.isEnabled(registry) ? (this.dek ? 'unlocked' : 'locked') : 'off');
+      if (!this.isEnabled(registry)) {
+        this.setStatus('off');
+        return 'off';
+      }
+      if (this.dek) {
+        this.setStatus('unlocked');
+        return 'unlocked';
+      }
+      const autoUnlocked = await this.tryAutoUnlock();
+      if (autoUnlocked) {
+        return 'unlocked';
+      }
+      this.setStatus('locked');
+      return 'locked';
     } catch {
-      // Network/auth failures keep the last-known status; sync will retry later.
+      // Network/auth failures keep last-known status
     }
     return this.status_;
   }
@@ -478,7 +495,10 @@ class E2eeServiceImpl {
 
   /** Whether this account has a vault (registry contains a `phrase` slot). */
   isEnabled(registry?: VaultRegistry): boolean {
-    return !!registry?.slots.some((s) => s.slot === 'state' && s.data.enabled === true);
+    if (!registry || !registry.slots) return false;
+    return registry.slots.some(
+      (s) => (s.slot === 'state' && s.data.enabled === true) || s.slot === 'phrase',
+    );
   }
 
   /** Builds a fresh recovery kit from the server's passphrase slot. */

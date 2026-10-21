@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { AuthService } from '../services/authService';
 import { SyncService } from '../services/syncService';
+import { E2eeService } from '../services/e2eeService';
 import { UserProfile } from '../types/models';
 import { DEFAULT_PALETTES } from '../theme/palettes';
 import { MoodIcon } from './MoodIcon';
@@ -37,6 +38,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({ onAuthenticated }) => {
           const authRes = await AuthService.handleOAuthCallback(code, state);
           window.history.replaceState({}, document.title, '/');
           setStatusText('Downloading your synced journal, categories & palettes...');
+          await E2eeService.boot();
           await SyncService.syncAll(true);
           onAuthenticated(authRes.user);
         } catch (err) {
@@ -80,6 +82,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({ onAuthenticated }) => {
       AuthService.setBackendUrl(serverUrl);
       const user = await AuthService.loginWithPersonalToken(patInput);
       setStatusText('Downloading your synced journal, categories & palettes...');
+      await E2eeService.boot();
       await SyncService.syncAll(true);
       onAuthenticated(user);
     } catch (err) {

@@ -203,6 +203,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     (cb) => E2eeService.subscribe(cb),
     () => E2eeService.status,
   );
+
+  useEffect(() => {
+    void E2eeService.boot();
+  }, []);
   const [vaultPass, setVaultPass] = useState('');
   const [vaultConfirm, setVaultConfirm] = useState('');
   const [vaultBusy, setVaultBusy] = useState(false);
