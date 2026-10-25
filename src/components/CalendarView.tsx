@@ -85,7 +85,17 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
 
   useEffect(() => {
     if (viewMode === 'continuous' && currentMonthRef.current) {
-      currentMonthRef.current.scrollIntoView({ block: 'center' });
+      const scrollParent = currentMonthRef.current.closest('.app-main-scroll') as HTMLElement | null;
+      if (scrollParent) {
+        const parentRect = scrollParent.getBoundingClientRect();
+        const elRect = currentMonthRef.current.getBoundingClientRect();
+        const targetScrollTop =
+          scrollParent.scrollTop +
+          (elRect.top - parentRect.top) -
+          (parentRect.height / 2 - elRect.height / 2);
+        scrollParent.scrollTo({ top: Math.max(0, targetScrollTop), behavior: 'instant' });
+      }
+      window.scrollTo(0, 0);
     }
   }, [viewMode]);
 

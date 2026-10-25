@@ -125,18 +125,36 @@ p {
   margin: 0;
 }
 
-html,
-body,
-#root {
+html {
   height: 100%;
+  height: 100dvh;
   width: 100%;
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+
+body {
+  position: fixed;
+  inset: 0;
+  height: 100%;
+  height: 100dvh;
+  width: 100%;
+  margin: 0;
   font-family: 'DM Sans', system-ui, -apple-system, sans-serif;
   background-color: var(--md-sys-color-background);
   color: var(--md-sys-color-on-surface);
   overflow: hidden;
+  overscroll-behavior: none;
   transition:
     background-color 0.2s ease,
     color 0.2s ease;
+}
+
+#root {
+  height: 100%;
+  height: 100dvh;
+  width: 100%;
+  overflow: hidden;
 }
 
 /* Transparent overlay canvas for OBS Studio / stream broadcast overlays */
@@ -147,6 +165,8 @@ body.widget-overlay-mode #root,
   background: transparent !important;
   background-color: transparent !important;
   overflow: visible !important;
+  position: static !important;
+  height: auto !important;
 }
 
 .material-symbols-rounded {
@@ -331,7 +351,9 @@ body.widget-overlay-mode #root,
 /* --- Adaptive M3 Application Shell --- */
 .app-shell {
   display: flex;
-  height: 100vh;
+  height: 100%;
+  height: 100dvh;
+  width: 100%;
   width: 100vw;
   overflow: hidden;
   background: var(--md-sys-color-background);
@@ -422,6 +444,7 @@ body.widget-overlay-mode #root,
 .app-workspace {
   display: flex;
   flex: 1;
+  min-height: 0;
   height: 100%;
   overflow: hidden;
   position: relative;
@@ -429,8 +452,12 @@ body.widget-overlay-mode #root,
 
 .app-main-scroll {
   flex: 1;
+  min-height: 0;
   height: 100%;
   overflow-y: auto;
+  overflow-x: hidden;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-y: contain;
   padding: 20px 24px 100px;
   display: flex;
   flex-direction: column;
@@ -466,11 +493,6 @@ body.widget-overlay-mode #root,
 /* Bottom Navigation Bar (Matching Phone NavigationBar) */
 .m3-bottom-nav {
   display: none;
-  position: fixed;
-  bottom: 0;
-  left: 0;
-  right: 0;
-  height: 70px;
   background: var(--md-sys-color-surface-container-low);
   border-top: var(--card-border);
   z-index: 40;
@@ -886,16 +908,50 @@ body.widget-overlay-mode #root,
 
 /* Mobile Layout (< 640px) */
 @media (max-width: 640px) {
+  .app-shell {
+    flex-direction: column;
+    height: 100%;
+    height: 100dvh;
+    width: 100%;
+    overflow: hidden;
+  }
+
   .m3-nav-sidebar {
     display: none;
   }
 
-  .m3-bottom-nav {
-    display: flex;
+  .app-workspace {
+    flex: 1;
+    min-height: 0;
+    height: auto;
+    overflow: hidden;
   }
 
   .app-main-scroll {
-    padding: 12px 16px 100px;
+    flex: 1;
+    min-height: 0;
+    height: 100%;
+    overflow-y: auto;
+    overflow-x: hidden;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior-y: contain;
+    padding-top: calc(14px + env(safe-area-inset-top, 0px));
+    padding-left: calc(16px + env(safe-area-inset-left, 0px));
+    padding-right: calc(16px + env(safe-area-inset-right, 0px));
+    padding-bottom: 28px;
+  }
+
+  .m3-bottom-nav {
+    display: flex;
+    position: relative;
+    flex-shrink: 0;
+    width: 100%;
+    height: calc(64px + env(safe-area-inset-bottom, 0px));
+    padding-top: 0;
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+    padding-left: calc(6px + env(safe-area-inset-left, 0px));
+    padding-right: calc(6px + env(safe-area-inset-right, 0px));
+    box-sizing: border-box;
   }
 
   .calendar-grid,
@@ -908,12 +964,23 @@ body.widget-overlay-mode #root,
   }
 
   .m3-fab-today {
-    bottom: 84px;
-    right: 16px;
+    bottom: calc(76px + env(safe-area-inset-bottom, 0px));
+    right: calc(16px + env(safe-area-inset-right, 0px));
   }
 
   .app-detail-drawer {
+    position: fixed;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
     width: 100vw;
+    height: 100%;
+    height: 100dvh;
+    z-index: 50;
+    box-shadow: -8px 0 32px rgba(0, 0, 0, 0.55);
+    padding-top: env(safe-area-inset-top, 0px);
+    padding-bottom: env(safe-area-inset-bottom, 0px);
   }
 }
 

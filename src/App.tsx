@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { format } from 'date-fns';
 import '@material/web/button/filled-button.js';
 import '@material/web/button/filled-tonal-button.js';
@@ -73,6 +73,14 @@ export const App: React.FC = () => {
   const [showLogoutConfirm, setShowLogoutConfirm] = useState<boolean>(false);
   const [hasUnsyncedOnLogout, setHasUnsyncedOnLogout] = useState<boolean>(false);
   const [showUnlockModal, setShowUnlockModal] = useState<boolean>(false);
+  const mainScrollRef = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    if (mainScrollRef.current) {
+      mainScrollRef.current.scrollTop = 0;
+    }
+    window.scrollTo(0, 0);
+  }, [activeTab]);
   const vaultStatus = useSyncExternalStore(
     (cb) => E2eeService.subscribe(cb),
     () => E2eeService.status,
@@ -507,7 +515,7 @@ export const App: React.FC = () => {
 
       {/* Main Workspace + Side-by-Side / Slide-Over Day Detail Editor */}
       <div className="app-workspace">
-        <main className="app-main-scroll">
+        <main ref={mainScrollRef} className="app-main-scroll">
           <div className="app-main-container">
             {syncing && (
               <div style={{ marginBottom: 12 }}>
@@ -678,6 +686,10 @@ export const App: React.FC = () => {
               onClick={() => {
                 setActiveTab(item.id);
                 setDrawerOpen(false);
+                if (mainScrollRef.current) {
+                  mainScrollRef.current.scrollTop = 0;
+                }
+                window.scrollTo(0, 0);
               }}
             >
               <div className="m3-bottom-nav-pill">
