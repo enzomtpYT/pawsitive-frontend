@@ -127,7 +127,17 @@ export const App: React.FC = () => {
 
   // Apply Material 3 theme attribute to document root
   useEffect(() => {
-    if (widgetMatch) return;
+    if (widgetMatch) {
+      document.documentElement.classList.add('widget-overlay-mode');
+      document.body.classList.add('widget-overlay-mode');
+      const root = document.getElementById('root');
+      if (root) root.classList.add('widget-overlay-mode');
+      return () => {
+        document.documentElement.classList.remove('widget-overlay-mode');
+        document.body.classList.remove('widget-overlay-mode');
+        if (root) root.classList.remove('widget-overlay-mode');
+      };
+    }
     const root = document.documentElement;
     if (settings.is_amoled || settings.theme_mode === 'amoled') {
       root.setAttribute('data-theme', 'amoled');

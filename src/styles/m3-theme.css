@@ -139,6 +139,16 @@ body,
     color 0.2s ease;
 }
 
+/* Transparent overlay canvas for OBS Studio / stream broadcast overlays */
+html.widget-overlay-mode,
+body.widget-overlay-mode,
+body.widget-overlay-mode #root,
+#root.widget-overlay-mode {
+  background: transparent !important;
+  background-color: transparent !important;
+  overflow: visible !important;
+}
+
 .material-symbols-rounded {
   font-family: 'Material Symbols Rounded';
   font-weight: normal;

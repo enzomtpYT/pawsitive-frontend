@@ -33,10 +33,19 @@ export type WidgetBeatAnimation =
 
 export type WidgetNumberAnimation = 'pop' | 'fade' | 'slide' | 'none';
 
+export type WidgetAlignment =
+  | 'top-left'
+  | 'top-right'
+  | 'bottom-left'
+  | 'bottom-right'
+  | 'center';
+
 export interface WidgetConfiguration {
   text_color: string;
   font_family: string;
   font_size: number;
+  auto_scale?: boolean;
+  alignment?: WidgetAlignment;
   show_heart_animation: boolean;
   show_bpm_label: boolean;
   show_battery_level?: boolean;
@@ -226,14 +235,32 @@ function getAnimationKeyframes(customCss: string | null = ''): string {
 /**
  * Renders the chosen icon or custom emoji according to widget configuration.
  */
-export function renderWidgetIcon(cfg: WidgetConfiguration, activeColor: string): React.ReactNode {
+export function renderWidgetIcon(
+  cfg: WidgetConfiguration,
+  activeColor: string,
+  fontSizeOverride?: string | number,
+): React.ReactNode {
   const iconType = cfg.icon_type || 'heart';
+  const resolvedFontSize =
+    fontSizeOverride !== undefined
+      ? fontSizeOverride
+      : typeof cfg.font_size === 'number'
+        ? Math.round(cfg.font_size * 0.95)
+        : '0.95em';
+
   if (iconType === 'custom_emoji') {
+    const resolvedEmojiSize =
+      fontSizeOverride !== undefined
+        ? fontSizeOverride
+        : typeof cfg.font_size === 'number'
+          ? Math.round(cfg.font_size * 0.88)
+          : '0.88em';
+
     return (
       <span
         className="telemetry-widget-custom-emoji"
         style={{
-          fontSize: Math.round(cfg.font_size * 0.88),
+          fontSize: resolvedEmojiSize,
           lineHeight: 1,
           display: 'inline-block',
         }}
@@ -259,7 +286,7 @@ export function renderWidgetIcon(cfg: WidgetConfiguration, activeColor: string):
     <span
       className="material-symbols-rounded telemetry-widget-icon"
       style={{
-        fontSize: Math.round(cfg.font_size * 0.95),
+        fontSize: resolvedFontSize,
         color: activeColor,
         display: 'inline-block',
       }}
@@ -290,13 +317,37 @@ export const WidgetOverlayView: React.FC<{ widgetId: string }> = ({ widgetId }) 
   }, [bpm]);
 
   useEffect(() => {
+    document.documentElement.classList.add('widget-overlay-mode');
+    document.body.classList.add('widget-overlay-mode');
+    const rootEl = document.getElementById('root');
+    if (rootEl) {
+      rootEl.classList.add('widget-overlay-mode');
+      rootEl.style.setProperty('background', 'transparent', 'important');
+      rootEl.style.setProperty('background-color', 'transparent', 'important');
+    }
+
     const prevHtmlBg = document.documentElement.style.background;
+    const prevHtmlBgColor = document.documentElement.style.backgroundColor;
     const prevBodyBg = document.body.style.background;
-    document.documentElement.style.background = 'transparent';
-    document.body.style.background = 'transparent';
+    const prevBodyBgColor = document.body.style.backgroundColor;
+
+    document.documentElement.style.setProperty('background', 'transparent', 'important');
+    document.documentElement.style.setProperty('background-color', 'transparent', 'important');
+    document.body.style.setProperty('background', 'transparent', 'important');
+    document.body.style.setProperty('background-color', 'transparent', 'important');
+
     return () => {
+      document.documentElement.classList.remove('widget-overlay-mode');
+      document.body.classList.remove('widget-overlay-mode');
+      if (rootEl) {
+        rootEl.classList.remove('widget-overlay-mode');
+        rootEl.style.removeProperty('background');
+        rootEl.style.removeProperty('background-color');
+      }
       document.documentElement.style.background = prevHtmlBg;
+      document.documentElement.style.backgroundColor = prevHtmlBgColor;
       document.body.style.background = prevBodyBg;
+      document.body.style.backgroundColor = prevBodyBgColor;
     };
   }, []);
 
@@ -428,7 +479,9 @@ export const WidgetOverlayView: React.FC<{ widgetId: string }> = ({ widgetId }) 
   const cfg: WidgetConfiguration = {
     text_color: rawCfg?.text_color || '#FFFFFF',
     font_family: rawCfg?.font_family || 'Inter, system-ui, sans-serif',
-    font_size: typeof rawCfg?.font_size === 'number' ? rawCfg.font_size : 48,
+    font_size: typeof rawCfg?.font_size === 'number' && rawCfg.font_size > 0 ? rawCfg.font_size : 80,
+    auto_scale: rawCfg ? rawCfg.auto_scale !== false : true,
+    alignment: (rawCfg?.alignment as WidgetAlignment) || 'top-left',
     show_heart_animation: rawCfg ? rawCfg.show_heart_animation !== false : true,
     show_bpm_label: rawCfg ? rawCfg.show_bpm_label !== false : true,
     show_battery_level: rawCfg?.show_battery_level === true,
@@ -449,74 +502,107 @@ export const WidgetOverlayView: React.FC<{ widgetId: string }> = ({ widgetId }) 
   const beatCss = resolveBeatAnimation(cfg.beat_animation, paused, bpm);
   const numAnimCss = resolveNumberAnimation(cfg.number_animation);
 
+  const alignment = cfg.alignment || 'top-left';
+  const alignmentStyles: Record<WidgetAlignment, React.CSSProperties> = {
+    'top-left': { justifyContent: 'flex-start', alignItems: 'flex-start' },
+    'top-right': { justifyContent: 'flex-end', alignItems: 'flex-start' },
+    'bottom-left': { justifyContent: 'flex-start', alignItems: 'flex-end' },
+    'bottom-right': { justifyContent: 'flex-end', alignItems: 'flex-end' },
+    'center': { justifyContent: 'center', alignItems: 'center' },
+  };
+
+  const baseSize = cfg.font_size > 0 ? cfg.font_size : 80;
+  const computedFontSize = cfg.auto_scale
+    ? `clamp(28px, min(${((baseSize / 80) * 14).toFixed(2)}vw, ${((baseSize / 80) * 32).toFixed(2)}vh), 420px)`
+    : `${baseSize}px`;
+
   return (
     <div
-      className="telemetry-widget-overlay"
+      className="telemetry-widget-viewport"
       style={{
-        display: 'inline-flex',
-        alignItems: 'center',
-        gap: 14,
-        padding: '12px 20px',
-        background: cfg.background_color || 'transparent',
-        fontFamily: cfg.font_family || 'Inter, system-ui, sans-serif',
-        color: activeColor,
-        userSelect: 'none',
+        position: 'fixed',
+        inset: 0,
+        width: '100vw',
+        height: '100vh',
+        display: 'flex',
+        boxSizing: 'border-box',
+        padding: 'min(24px, 3vmin)',
+        background: 'transparent',
+        overflow: 'hidden',
+        pointerEvents: 'none',
+        ...alignmentStyles[alignment],
       }}
     >
-      <style>{getAnimationKeyframes(cfg.custom_css)}</style>
-      {cfg.show_heart_animation && (
-        <span
-          className="telemetry-widget-heart"
-          style={{
-            display: 'inline-block',
-            animation: beatCss,
-            filter: 'drop-shadow(0 2px 8px rgba(0,0,0,0.45))',
-          }}
-        >
-          {renderWidgetIcon(cfg, activeColor)}
-        </span>
-      )}
-      <div style={{ display: 'flex', alignItems: 'baseline', gap: 8 }}>
-        <span
-          key={animKey}
-          className="telemetry-widget-bpm"
-          style={{
-            fontSize: cfg.font_size,
-            fontWeight: 800,
-            lineHeight: 1,
-            display: 'inline-block',
-            textShadow: '0 2px 10px rgba(0,0,0,0.55)',
-            animation: numAnimCss,
-          }}
-        >
-          {paused ? '--' : bpm !== null ? bpm : '--'}
-        </span>
-        {cfg.show_bpm_label && (
+      <div
+        className="telemetry-widget-overlay"
+        style={{
+          display: 'inline-flex',
+          alignItems: 'center',
+          gap: '0.25em',
+          padding: '0.2em 0.35em',
+          ['--widget-font-size' as string]: computedFontSize,
+          fontSize: 'var(--widget-font-size, 80px)',
+          background: cfg.background_color || 'transparent',
+          fontFamily: cfg.font_family || 'Inter, system-ui, sans-serif',
+          color: activeColor,
+          userSelect: 'none',
+        } as React.CSSProperties}
+      >
+        <style>{getAnimationKeyframes(cfg.custom_css)}</style>
+        {cfg.show_heart_animation && (
           <span
-            className="telemetry-widget-label"
+            className="telemetry-widget-heart"
             style={{
-              fontSize: Math.max(12, Math.round(cfg.font_size * 0.34)),
-              fontWeight: 700,
-              opacity: 0.88,
-              textShadow: '0 1px 6px rgba(0,0,0,0.5)',
+              display: 'inline-block',
+              animation: beatCss,
+              filter: 'drop-shadow(0 2px 8px rgba(0,0,0,0.45))',
             }}
           >
-            BPM
+            {renderWidgetIcon(cfg, activeColor, '0.95em')}
+          </span>
+        )}
+        <div style={{ display: 'flex', alignItems: 'baseline', gap: '0.15em' }}>
+          <span
+            key={animKey}
+            className="telemetry-widget-bpm"
+            style={{
+              fontSize: '1em',
+              fontWeight: 800,
+              lineHeight: 1,
+              display: 'inline-block',
+              textShadow: '0 2px 10px rgba(0,0,0,0.55)',
+              animation: numAnimCss,
+            }}
+          >
+            {paused ? '--' : bpm !== null ? bpm : '--'}
+          </span>
+          {cfg.show_bpm_label && (
+            <span
+              className="telemetry-widget-label"
+              style={{
+                fontSize: '0.34em',
+                fontWeight: 700,
+                opacity: 0.88,
+                textShadow: '0 1px 6px rgba(0,0,0,0.5)',
+              }}
+            >
+              BPM
+            </span>
+          )}
+        </div>
+        {cfg.show_battery_level && battery !== null && (
+          <span
+            className="telemetry-widget-battery"
+            style={{
+              fontSize: '0.26em',
+              opacity: 0.75,
+              fontWeight: 600,
+            }}
+          >
+            {battery}%
           </span>
         )}
       </div>
-      {cfg.show_battery_level && battery !== null && (
-        <span
-          className="telemetry-widget-battery"
-          style={{
-            fontSize: Math.max(11, Math.round(cfg.font_size * 0.26)),
-            opacity: 0.75,
-            fontWeight: 600,
-          }}
-        >
-          {battery}%
-        </span>
-      )}
     </div>
   );
 };
@@ -557,7 +643,9 @@ export const HeartRateView: React.FC = () => {
   const [widgets, setWidgets] = useState<TelemetryWidget[]>([]);
   const [createdOverlay, setCreatedOverlay] = useState<{ id: string; name: string; url: string } | null>(null);
   const [newWidgetName, setNewWidgetName] = useState<string>('Stream Heart Rate Overlay');
-  const [newWidgetFontSize, setNewWidgetFontSize] = useState<number>(48);
+  const [newWidgetFontSize, setNewWidgetFontSize] = useState<number>(80);
+  const [newWidgetAutoScale, setNewWidgetAutoScale] = useState<boolean>(true);
+  const [newWidgetAlignment, setNewWidgetAlignment] = useState<WidgetAlignment>('top-left');
   const [newWidgetTextColor, setNewWidgetTextColor] = useState<string>('#FFFFFF');
   const [newWidgetShowIcon, setNewWidgetShowIcon] = useState<boolean>(true);
   const [newWidgetIconType, setNewWidgetIconType] = useState<WidgetIconType>('heart');
@@ -1189,6 +1277,8 @@ export const HeartRateView: React.FC = () => {
             text_color: newWidgetTextColor || '#FFFFFF',
             font_family: 'Inter, system-ui, sans-serif',
             font_size: newWidgetFontSize,
+            auto_scale: newWidgetAutoScale,
+            alignment: newWidgetAlignment,
             show_heart_animation: newWidgetShowIcon,
             show_bpm_label: newWidgetShowLabel,
             show_battery_level: newWidgetShowBattery,
@@ -1303,6 +1393,8 @@ export const HeartRateView: React.FC = () => {
     text_color: newWidgetTextColor || '#FFFFFF',
     font_family: 'Inter, system-ui, sans-serif',
     font_size: newWidgetFontSize,
+    auto_scale: newWidgetAutoScale,
+    alignment: newWidgetAlignment,
     show_heart_animation: newWidgetShowIcon,
     show_bpm_label: newWidgetShowLabel,
     show_battery_level: newWidgetShowBattery,
@@ -1904,7 +1996,7 @@ export const HeartRateView: React.FC = () => {
                 Preview Overlay
               </a>
               <span style={{ fontSize: 12, color: 'var(--md-sys-color-on-surface-variant)' }}>
-                OBS settings: Width 400, Height 120, check "Shutdown source when not visible"
+                OBS settings: Recommended 1920x1080 (full stream overlay with canvas alignment) or 400x140 (compact box), and check "Shutdown source when not visible"
               </span>
             </div>
           </div>
@@ -1957,7 +2049,7 @@ export const HeartRateView: React.FC = () => {
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
-              minHeight: 110,
+              minHeight: 140,
               padding: '18px 24px',
               borderRadius: 12,
               background: 'repeating-conic-gradient(#1e1e24 0% 25%, #2a2a34 0% 50%) 50% / 20px 20px',
@@ -1971,8 +2063,9 @@ export const HeartRateView: React.FC = () => {
               style={{
                 display: 'inline-flex',
                 alignItems: 'center',
-                gap: 14,
-                padding: '10px 18px',
+                gap: '0.25em',
+                padding: '0.2em 0.35em',
+                fontSize: `${newWidgetFontSize}px`,
                 fontFamily: 'Inter, system-ui, sans-serif',
                 color: previewActiveColor,
                 userSelect: 'none',
@@ -1987,15 +2080,15 @@ export const HeartRateView: React.FC = () => {
                     filter: 'drop-shadow(0 2px 8px rgba(0,0,0,0.45))',
                   }}
                 >
-                  {renderWidgetIcon(livePreviewCfg, previewActiveColor)}
+                  {renderWidgetIcon(livePreviewCfg, previewActiveColor, '0.95em')}
                 </span>
               )}
-              <div style={{ display: 'flex', alignItems: 'baseline', gap: 8 }}>
+              <div style={{ display: 'flex', alignItems: 'baseline', gap: '0.15em' }}>
                 <span
                   key={previewAnimKey}
                   className="telemetry-widget-bpm"
                   style={{
-                    fontSize: newWidgetFontSize,
+                    fontSize: '1em',
                     fontWeight: 800,
                     lineHeight: 1,
                     display: 'inline-block',
@@ -2009,7 +2102,7 @@ export const HeartRateView: React.FC = () => {
                   <span
                     className="telemetry-widget-label"
                     style={{
-                      fontSize: Math.max(12, Math.round(newWidgetFontSize * 0.34)),
+                      fontSize: '0.34em',
                       fontWeight: 700,
                       opacity: 0.88,
                       textShadow: '0 1px 6px rgba(0,0,0,0.5)',
@@ -2023,7 +2116,7 @@ export const HeartRateView: React.FC = () => {
                 <span
                   className="telemetry-widget-battery"
                   style={{
-                    fontSize: Math.max(11, Math.round(newWidgetFontSize * 0.26)),
+                    fontSize: '0.26em',
                     opacity: 0.75,
                     fontWeight: 600,
                   }}
@@ -2160,15 +2253,15 @@ export const HeartRateView: React.FC = () => {
 
           <div>
             <label style={{ display: 'block', fontSize: 12, color: 'var(--md-sys-color-on-surface-variant)', marginBottom: 4 }}>
-              Font Size (px)
+              Font Size (px: 16–360)
             </label>
             <input
               type="number"
               min={16}
-              max={140}
+              max={360}
               value={newWidgetFontSize}
               onChange={(e) =>
-                setNewWidgetFontSize(Math.max(16, parseInt(e.target.value, 10) || 48))
+                setNewWidgetFontSize(Math.max(16, parseInt(e.target.value, 10) || 80))
               }
               style={{
                 width: '100%',
@@ -2180,6 +2273,63 @@ export const HeartRateView: React.FC = () => {
                 fontSize: 13,
               }}
             />
+            <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', marginTop: 6 }}>
+              {[
+                { label: '48px', size: 48, title: 'Compact (400x140)' },
+                { label: '80px', size: 80, title: 'Default Standard' },
+                { label: '112px', size: 112, title: '1080p Stream' },
+                { label: '160px', size: 160, title: '1440p / 2K' },
+                { label: '220px', size: 220, title: '4K UHD' },
+              ].map((p) => (
+                <button
+                  key={p.size}
+                  type="button"
+                  className="m3-btn-tonal"
+                  style={{
+                    padding: '2px 7px',
+                    fontSize: 11,
+                    minHeight: 24,
+                    background:
+                      newWidgetFontSize === p.size
+                        ? 'var(--md-sys-color-primary-container)'
+                        : undefined,
+                    color:
+                      newWidgetFontSize === p.size
+                        ? 'var(--md-sys-color-on-primary-container)'
+                        : undefined,
+                  }}
+                  title={p.title}
+                  onClick={() => setNewWidgetFontSize(p.size)}
+                >
+                  {p.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div>
+            <label style={{ display: 'block', fontSize: 12, color: 'var(--md-sys-color-on-surface-variant)', marginBottom: 4 }}>
+              Canvas Alignment (OBS Viewport)
+            </label>
+            <select
+              value={newWidgetAlignment}
+              onChange={(e) => setNewWidgetAlignment(e.target.value as WidgetAlignment)}
+              style={{
+                width: '100%',
+                padding: '9px 12px',
+                borderRadius: 10,
+                border: '1px solid var(--md-sys-color-outline-variant)',
+                background: 'var(--md-sys-color-surface)',
+                color: 'var(--md-sys-color-on-surface)',
+                fontSize: 13,
+              }}
+            >
+              <option value="top-left">↖ Top-Left</option>
+              <option value="top-right">↗ Top-Right</option>
+              <option value="center">⊙ Center</option>
+              <option value="bottom-left">↙ Bottom-Left</option>
+              <option value="bottom-right">↘ Bottom-Right</option>
+            </select>
           </div>
 
           <div>
@@ -2333,6 +2483,14 @@ export const HeartRateView: React.FC = () => {
             border: '1px solid rgba(255,255,255,0.06)',
           }}
         >
+          <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12.5, cursor: 'pointer' }}>
+            <input
+              type="checkbox"
+              checked={newWidgetAutoScale}
+              onChange={(e) => setNewWidgetAutoScale(e.target.checked)}
+            />
+            Auto-Scale to Window (Responsive 720p/1080p/4K)
+          </label>
           <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12.5, cursor: 'pointer' }}>
             <input
               type="checkbox"

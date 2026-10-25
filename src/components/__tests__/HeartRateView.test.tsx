@@ -10,6 +10,7 @@ import {
   resolveNumberAnimation,
   renderWidgetIcon,
   WidgetConfiguration,
+  WidgetAlignment,
 } from '../HeartRateView';
 
 describe('HeartRateView & Telemetry GATT / Widget Helpers', () => {
@@ -168,6 +169,97 @@ describe('HeartRateView & Telemetry GATT / Widget Helpers', () => {
     await findByText('88');
     expect(container.querySelector('.telemetry-widget-battery')).not.toBeNull();
     expect(container.textContent).toContain('90%');
+
+    globalThis.fetch = originalFetch;
+  });
+
+  it('enforces widget-overlay-mode on html, body, and #root with transparent background and cleans up', () => {
+    const rootEl = document.createElement('div');
+    rootEl.id = 'root';
+    document.body.appendChild(rootEl);
+
+    const { unmount } = render(<WidgetOverlayView widgetId="test-overlay-transparency" />);
+
+    expect(document.documentElement.classList.contains('widget-overlay-mode')).toBe(true);
+    expect(document.body.classList.contains('widget-overlay-mode')).toBe(true);
+    expect(rootEl.classList.contains('widget-overlay-mode')).toBe(true);
+    expect(document.documentElement.style.getPropertyValue('background')).toBe('transparent');
+    expect(document.body.style.getPropertyValue('background')).toBe('transparent');
+    expect(rootEl.style.getPropertyValue('background')).toBe('transparent');
+
+    unmount();
+
+    expect(document.documentElement.classList.contains('widget-overlay-mode')).toBe(false);
+    expect(document.body.classList.contains('widget-overlay-mode')).toBe(false);
+    expect(rootEl.classList.contains('widget-overlay-mode')).toBe(false);
+    rootEl.remove();
+  });
+
+  it('applies responsive auto-scale and alignment in WidgetOverlayView', async () => {
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        widget: {
+          id: 'test-widget-align',
+          name: 'Aligned Overlay',
+          configuration: {
+            font_size: 112,
+            auto_scale: true,
+            alignment: 'top-right' as WidgetAlignment,
+            show_heart_animation: true,
+            show_bpm_label: true,
+          },
+        },
+        latest_heart_rate: 95,
+      }),
+    } as unknown as Response);
+
+    const { findByText, container } = render(<WidgetOverlayView widgetId="test-widget-align" />);
+    await findByText('95');
+
+    const viewport = container.querySelector('.telemetry-widget-viewport') as HTMLElement;
+    expect(viewport).not.toBeNull();
+    expect(viewport.style.justifyContent).toBe('flex-end');
+    expect(viewport.style.alignItems).toBe('flex-start');
+
+    const overlay = container.querySelector('.telemetry-widget-overlay') as HTMLElement;
+    expect(overlay).not.toBeNull();
+    expect(overlay.style.getPropertyValue('--widget-font-size')).toContain('clamp(');
+
+    globalThis.fetch = originalFetch;
+  });
+
+  it('respects auto_scale: false with fixed font size', async () => {
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        widget: {
+          id: 'test-widget-fixed',
+          name: 'Fixed Font Overlay',
+          configuration: {
+            font_size: 160,
+            auto_scale: false,
+            alignment: 'center' as WidgetAlignment,
+            show_heart_animation: true,
+            show_bpm_label: true,
+          },
+        },
+        latest_heart_rate: 70,
+      }),
+    } as unknown as Response);
+
+    const { findByText, container } = render(<WidgetOverlayView widgetId="test-widget-fixed" />);
+    await findByText('70');
+
+    const viewport = container.querySelector('.telemetry-widget-viewport') as HTMLElement;
+    expect(viewport).not.toBeNull();
+    expect(viewport.style.justifyContent).toBe('center');
+    expect(viewport.style.alignItems).toBe('center');
+
+    const overlay = container.querySelector('.telemetry-widget-overlay') as HTMLElement;
+    expect(overlay.style.getPropertyValue('--widget-font-size')).toBe('160px');
 
     globalThis.fetch = originalFetch;
   });
