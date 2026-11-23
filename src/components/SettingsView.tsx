@@ -19,6 +19,19 @@ import { E2eeService } from '../services/e2eeService';
 import { SyncService } from '../services/syncService';
 import { LocalDatabase } from '../db/localDatabase';
 import { NotificationServiceInstance, ExtendedNotificationPermission } from '../services/notificationService';
+import { WearableSettingsSection } from './WearableSettingsSection';
+
+type SettingsSubTab = 'general' | 'tracking' | 'wearables' | 'security' | 'data';
+
+const SETTINGS_TABS: { id: SettingsSubTab; label: string; icon: string }[] = [
+  { id: 'general', label: 'General', icon: 'tune' },
+  { id: 'tracking', label: 'Tracking', icon: 'sell' },
+  { id: 'wearables', label: 'Wearables', icon: 'watch' },
+  { id: 'security', label: 'Security & API', icon: 'shield_lock' },
+  { id: 'data', label: 'Data', icon: 'database' },
+];
+
+const TAG_PREVIEW_LIMIT = 14;
 
 interface SettingsViewProps {
   user: UserProfile;
@@ -65,6 +78,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onLogout,
   onDeduplicate,
 }) => {
+  const [activeSubTab, setActiveSubTab] = useState<SettingsSubTab>('general');
+
+  // Custom palette drawer
+  const [showPaletteCreator, setShowPaletteCreator] = useState(false);
   const [newPalName, setNewPalName] = useState('');
   const [newPalColors, setNewPalColors] = useState<string[]>([
     '#E53935',
@@ -74,18 +91,19 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     '#00897B',
   ]);
 
+  // Categories & habits
+  const [showCategoryCreator, setShowCategoryCreator] = useState(false);
   const [newCatName, setNewCatName] = useState('');
-  const [newCatType, setNewCatType] = useState<'tag' | 'counter' | 'duration'>(
-    'tag',
-  );
+  const [newCatType, setNewCatType] = useState<'tag' | 'counter' | 'duration'>('tag');
   const [newCatUnit, setNewCatUnit] = useState('');
-
-  // Category inline editing and tag addition
   const [editingCatId, setEditingCatId] = useState<string | null>(null);
   const [editingUnit, setEditingUnit] = useState<string>('');
   const [editingName, setEditingName] = useState<string>('');
   const [addingTagCatId, setAddingTagCatId] = useState<string | null>(null);
   const [newTagName, setNewTagName] = useState<string>('');
+  const [expandedTagCats, setExpandedTagCats] = useState<Record<string, boolean>>({});
+  const [dedupStatus, setDedupStatus] = useState<string | null>(null);
+  const [isDeduplicating, setIsDeduplicating] = useState(false);
 
   // Daily Reminders & Browser Notifications
   const [notifPermission, setNotifPermission] = useState<ExtendedNotificationPermission>(() =>
@@ -95,19 +113,76 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [newReminderMessage, setNewReminderMessage] = useState('How was your day today?');
   const [isAddingReminder, setIsAddingReminder] = useState(false);
 
+  // Personal Access Tokens (PATs)
+  const [tokens, setTokens] = useState<ApiTokenInfo[]>([]);
+  const [tokenName, setTokenName] = useState('');
+  const [tokenExpiryPreset, setTokenExpiryPreset] = useState<string>('30');
+  const [tokenCustomDays, setTokenCustomDays] = useState<number>(60);
+  const [refreshingTokenId, setRefreshingTokenId] = useState<string | null>(null);
+  const [deletingTokenId, setDeletingTokenId] = useState<string | null>(null);
+  const [selectedScopes, setSelectedScopes] = useState<string[]>(['diary:sync']);
+  const [createdRawToken, setCreatedRawToken] = useState<string | null>(null);
+  const [copiedToken, setCopiedToken] = useState(false);
+  const [tokenStatus, setTokenStatus] = useState<string | null>(null);
+  const [backupStatus, setBackupStatus] = useState<string | null>(null);
+
+  // Version & Server Compatibility
+  const [serverCompat, setServerCompat] = useState<{
+    reachable: boolean;
+    serverVersion?: string;
+    protocolVersion?: number;
+    status: 'match' | 'compatible' | 'incompatible' | 'offline';
+    details: string;
+  } | null>(null);
+  const [isCheckingCompat, setIsCheckingCompat] = useState(false);
+
+  const checkCompat = async () => {
+    setIsCheckingCompat(true);
+    const res = await SyncService.checkServerCompatibility();
+    setServerCompat(res);
+    setIsCheckingCompat(false);
+  };
+
+  useEffect(() => {
+    void checkCompat();
+  }, []);
+
+  // E2EE vault
+  const vaultStatus = useSyncExternalStore(
+    (cb) => E2eeService.subscribe(cb),
+    () => E2eeService.status,
+  );
+
+  useEffect(() => {
+    void E2eeService.boot();
+  }, []);
+
+  const [vaultPass, setVaultPass] = useState('');
+  const [vaultConfirm, setVaultConfirm] = useState('');
+  const [vaultBusy, setVaultBusy] = useState(false);
+  const [vaultError, setVaultError] = useState<string | null>(null);
+  const [vaultNotice, setVaultNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    AuthService.listApiTokens().then(setTokens).catch(() => {});
+  }, []);
+
+  const allPalettes = [...DEFAULT_PALETTES, ...customPalettes];
+  const activeReminders = reminders.filter((r) => !r.is_deleted);
+
   const handleRequestNotifPermission = async () => {
     const perm = await NotificationServiceInstance.requestPermission();
     setNotifPermission(perm);
     if (perm === 'granted') {
       NotificationServiceInstance.sendNotification('Pawsitive Notifications Enabled', {
-        body: 'Daily reminders are active and will notify you at your scheduled times!',
+        body: 'Daily reminders are active and will notify you at your scheduled times.',
       });
     }
   };
 
   const handleTestNotification = () => {
     NotificationServiceInstance.sendNotification('Daily Mood Check-in', {
-      body: 'This is a test reminder from Pawsitive! Time to log your daily mood.',
+      body: 'This is a test reminder from Pawsitive.',
     });
   };
 
@@ -128,8 +203,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     await onSaveReminder(newRem);
     setIsAddingReminder(false);
 
-    // F4: If the user is creating their first reminder but never granted
-    // notification permission, ask right away — this is the natural moment.
     if (NotificationServiceInstance.getPermission() === 'default') {
       await handleRequestNotifPermission();
     }
@@ -157,8 +230,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     const newCategories = [...categories];
     const [moved] = newCategories.splice(index, 1);
     newCategories.splice(targetIndex, 0, moved);
-    const orderedIds = newCategories.map((c) => c.id);
-    await onReorderCategories(orderedIds);
+    await onReorderCategories(newCategories.map((c) => c.id));
   };
 
   const handleAddTagToCategory = async (cat: TagCategory) => {
@@ -166,7 +238,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     if (!name) return;
     const now = Date.now();
     const newTag: TagItem = {
-      id: `tag_${now}`,
+      id: crypto.randomUUID(),
       name,
       category_id: cat.id,
       is_custom: true,
@@ -185,57 +257,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     setAddingTagCatId(null);
   };
 
-  // Personal Access Tokens (PATs)
-  const [tokens, setTokens] = useState<ApiTokenInfo[]>([]);
-  const [tokenName, setTokenName] = useState('');
-  const [tokenExpiryPreset, setTokenExpiryPreset] = useState<string>('30');
-  const [tokenCustomDays, setTokenCustomDays] = useState<number>(60);
-  const [refreshingTokenId, setRefreshingTokenId] = useState<string | null>(null);
-  const [deletingTokenId, setDeletingTokenId] = useState<string | null>(null);
-  const [selectedScopes, setSelectedScopes] = useState<string[]>([
-    'sync:read',
-    'sync:write',
-  ]);
-  const [createdRawToken, setCreatedRawToken] = useState<string | null>(null);
-  const [tokenStatus, setTokenStatus] = useState<string | null>(null);
-  const [backupStatus, setBackupStatus] = useState<string | null>(null);
-  // Version & Server Compatibility
-  const [serverCompat, setServerCompat] = useState<{
-    reachable: boolean;
-    serverVersion?: string;
-    protocolVersion?: number;
-    status: 'match' | 'compatible' | 'incompatible' | 'offline';
-    details: string;
-  } | null>(null);
-  const [isCheckingCompat, setIsCheckingCompat] = useState(false);
-
-  const checkCompat = async () => {
-    setIsCheckingCompat(true);
-    const res = await SyncService.checkServerCompatibility();
-    setServerCompat(res);
-    setIsCheckingCompat(false);
-  };
-
-  useEffect(() => {
-    checkCompat();
-  }, []);
-
-
-  // E2EE vault (and how it reacts after every enable/unlock/disable action)
-  const vaultStatus = useSyncExternalStore(
-    (cb) => E2eeService.subscribe(cb),
-    () => E2eeService.status,
-  );
-
-  useEffect(() => {
-    void E2eeService.boot();
-  }, []);
-  const [vaultPass, setVaultPass] = useState('');
-  const [vaultConfirm, setVaultConfirm] = useState('');
-  const [vaultBusy, setVaultBusy] = useState(false);
-  const [vaultError, setVaultError] = useState<string | null>(null);
-  const [vaultNotice, setVaultNotice] = useState<string | null>(null);
-
   const downloadRecoveryKit = async (noticePrefix: string) => {
     const kit = await E2eeService.buildRecoveryKit();
     const fileName = `pawsitive-recovery-kit-${new Date(kit.created_at)
@@ -249,7 +270,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     a.click();
     URL.revokeObjectURL(url);
     setVaultNotice(
-      `${noticePrefix} Recovery kit "${fileName}" downloaded. Keep it somewhere safe — it is the only key back in if you ever forget the passphrase.`,
+      `${noticePrefix} Recovery kit "${fileName}" downloaded. Keep it outside this browser — without it, a forgotten passphrase cannot be recovered.`,
     );
   };
 
@@ -267,7 +288,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     setVaultBusy(true);
     try {
       await SyncService.enableJournalEncryption(vaultPass);
-      await downloadRecoveryKit('Journal fully encrypted and synced.');
+      await downloadRecoveryKit('Journal encrypted and synced.');
       setVaultPass('');
       setVaultConfirm('');
     } catch (err) {
@@ -291,7 +312,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         setVaultError('Wrong passphrase.');
       } else {
         setVaultPass('');
-        setVaultNotice('Vault unlocked — catching up on encrypted days.');
+        setVaultNotice('Vault unlocked — syncing encrypted days.');
         await onSyncNow(true);
       }
     } catch (err) {
@@ -302,9 +323,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   };
 
   const handleDisableVault = async () => {
-    if (!window.confirm(
-      'Disable end-to-end encryption? Your journal will be re-synced to the server IN PLAINTEXT and wrapped key material will be deleted. Continue?',
-    )) {
+    if (
+      !window.confirm(
+        'Disable end-to-end encryption? Your journal will be re-synced to the server IN PLAINTEXT and wrapped key material will be deleted. Continue?',
+      )
+    ) {
       return;
     }
     setVaultError(null);
@@ -312,7 +335,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     setVaultBusy(true);
     try {
       await SyncService.disableJournalEncryption();
-      setVaultNotice('Encryption disabled. Your journal is now synced as plaintext again.');
+      setVaultNotice('Encryption disabled. Journal is now synced as plaintext.');
     } catch (err) {
       setVaultError(err instanceof Error ? err.message : 'Failed to disable encryption');
     } finally {
@@ -320,7 +343,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     }
   };
 
-  // Intent-based token scopes, consolidated for clarity and security.
   const TOKEN_SCOPE_GROUPS: {
     group: string;
     scopes: { id: string; label: string; desc: string }[];
@@ -331,47 +353,47 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         {
           id: 'telemetry:write',
           label: 'Telemetry · Ingest',
-          desc: 'Push live heart rate & battery data (Smartwatches, Gadgetbridge, BLE). Cannot read diary.',
+          desc: 'Push live heart rate & battery data (Smartwatches, BLE). Zero diary access.',
         },
         {
           id: 'telemetry:read',
           label: 'Telemetry · Read',
-          desc: 'Read real-time & historical heart rate, battery, and statistics (Watchfaces, dashboards, widgets).',
+          desc: 'Read real-time & historical heart rate, battery, and statistics.',
         },
         {
           id: 'telemetry:all',
-          label: 'Telemetry · Full Bundle',
-          desc: 'Full heart rate, battery, statistics, ingestion pause, and broadcast widget management.',
+          label: 'Telemetry · Full',
+          desc: 'Full telemetry read/write, ingestion pause, and overlay widget management.',
         },
       ],
     },
     {
-      group: 'Diary & Health Journal',
+      group: 'Diary & Journal',
       scopes: [
         {
           id: 'diary:read',
           label: 'Diary · Read Only',
-          desc: 'Read entries, mood, tags, attachments & E2EE key slots (Statistics, AI analysis).',
+          desc: 'Read entries, mood, tags, attachments & E2EE key slots.',
         },
         {
           id: 'diary:sync',
           label: 'Diary · Full Sync',
-          desc: 'Two-way sync for entries, photos, tags, palettes, settings & E2EE vault (Companion apps).',
+          desc: 'Two-way sync for entries, photos, tags, palettes, settings & E2EE vault.',
         },
       ],
     },
     {
-      group: 'Data Protection & Administration',
+      group: 'Backup & Admin',
       scopes: [
         {
           id: 'backup:export',
           label: 'Backup · Export',
-          desc: 'Export complete encrypted backups (Automated NAS backup scripts, cron).',
+          desc: 'Export complete encrypted account backup snapshots.',
         },
         {
           id: '*',
           label: 'Full Account Access',
-          desc: 'Unrestricted access to all data, sync, telemetry, and token creation/revocation.',
+          desc: 'Unrestricted administrative access including token management.',
         },
       ],
     },
@@ -387,17 +409,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     });
   };
 
-  useEffect(() => {
-    AuthService.listApiTokens().then(setTokens).catch(() => {});
-  }, []);
-
-  const allPalettes = [...DEFAULT_PALETTES, ...customPalettes];
-
   const handleAddPalette = async () => {
     if (!newPalName.trim()) return;
     const now = Date.now();
     const p: MoodPalette = {
-      id: `custom_${now}`,
+      id: crypto.randomUUID(),
       name: newPalName.trim(),
       colors: newPalColors.map((hex) => hexToArgb(hex)),
       is_custom: true,
@@ -409,13 +425,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     await onSaveCustomPalette(p);
     await onUpdateSettings({ active_palette_id: p.id });
     setNewPalName('');
+    setShowPaletteCreator(false);
   };
 
   const handleAddCategory = async () => {
     if (!newCatName.trim()) return;
     const now = Date.now();
     const cat: TagCategory = {
-      id: `cat_${now}`,
+      id: crypto.randomUUID(),
       name: newCatName.trim(),
       description: '',
       type: newCatType,
@@ -430,6 +447,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     await onSaveCategory(cat);
     setNewCatName('');
     setNewCatUnit('');
+    setShowCategoryCreator(false);
   };
 
   const handleCreateToken = async () => {
@@ -455,15 +473,25 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         expiresInDays,
       );
       setCreatedRawToken(created.raw_token || null);
+      setCopiedToken(false);
       setTokenName('');
-      setSelectedScopes(['sync:read', 'sync:write']);
+      setSelectedScopes(['diary:sync']);
       setTokenStatus(null);
       const updated = await AuthService.listApiTokens();
       setTokens(updated);
     } catch (err) {
-      setTokenStatus(
-        err instanceof Error ? err.message : 'Failed to create token',
-      );
+      setTokenStatus(err instanceof Error ? err.message : 'Failed to create token');
+    }
+  };
+
+  const handleCopyCreatedToken = async () => {
+    if (!createdRawToken) return;
+    try {
+      await navigator.clipboard.writeText(createdRawToken);
+      setCopiedToken(true);
+      setTimeout(() => setCopiedToken(false), 2500);
+    } catch {
+      // Fallback: token remains selectable
     }
   };
 
@@ -474,12 +502,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       await AuthService.revokeApiToken(id);
       const updated = await AuthService.listApiTokens();
       setTokens(updated);
-      setTokenStatus('Token deleted successfully.');
+      setTokenStatus('Token deleted.');
       setTimeout(() => setTokenStatus(null), 3000);
     } catch (err) {
-      setTokenStatus(
-        err instanceof Error ? err.message : 'Failed to delete token',
-      );
+      setTokenStatus(err instanceof Error ? err.message : 'Failed to delete token');
     } finally {
       setDeletingTokenId(null);
     }
@@ -488,16 +514,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const handleRefreshToken = async (id: string) => {
     try {
       setRefreshingTokenId(id);
-      setTokenStatus('Refreshing token...');
+      setTokenStatus('Rotating token...');
       const refreshed = await AuthService.refreshApiToken(id);
       setCreatedRawToken(refreshed.raw_token || null);
+      setCopiedToken(false);
       const updated = await AuthService.listApiTokens();
       setTokens(updated);
-      setTokenStatus('Token refreshed successfully. Copy the new secret above.');
+      setTokenStatus('Token rotated. Copy the new secret above.');
     } catch (err) {
-      setTokenStatus(
-        err instanceof Error ? err.message : 'Failed to refresh token',
-      );
+      setTokenStatus(err instanceof Error ? err.message : 'Failed to rotate token');
     } finally {
       setRefreshingTokenId(null);
     }
@@ -533,9 +558,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     URL.revokeObjectURL(url);
   };
 
-  const [dedupStatus, setDedupStatus] = useState<string | null>(null);
-  const [isDeduplicating, setIsDeduplicating] = useState(false);
-
   const handleRunDeduplication = async () => {
     setIsDeduplicating(true);
     try {
@@ -553,7 +575,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       const msg =
         parts.length > 0
           ? `Auto-deduplication complete: ${parts.join(', ')}.`
-          : 'All tracking categories, activities, and emotions are already clean and unique!';
+          : 'All tracking categories and tags are already unique.';
       setDedupStatus(msg);
       setTimeout(() => setDedupStatus(null), 5000);
     } catch (err) {
@@ -588,23 +610,23 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   };
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-      {/* Account & Cloud Sync Card */}
-      <div className="m3-card">
+    <div className="settings-shell">
+      {/* Persistent Compact Account & Sync Header */}
+      <div className="m3-card" style={{ padding: '14px 18px' }}>
         <div
           style={{
             display: 'flex',
             flexWrap: 'wrap',
             alignItems: 'center',
             justifyContent: 'space-between',
-            gap: 16,
+            gap: 14,
           }}
         >
-          <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
             <div
               style={{
-                width: 48,
-                height: 48,
+                width: 42,
+                height: 42,
                 borderRadius: '50%',
                 background: 'var(--md-sys-color-primary-container)',
                 color: 'var(--md-sys-color-on-primary-container)',
@@ -612,34 +634,23 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 alignItems: 'center',
                 justifyContent: 'center',
                 fontWeight: 700,
-                fontSize: 20,
+                fontSize: 18,
+                flexShrink: 0,
               }}
             >
               {(user.username || user.email || 'U')[0].toUpperCase()}
             </div>
             <div>
-              <h3 style={{ margin: 0, fontSize: 17, fontWeight: 700 }}>
-                {user.username || 'Pawsitive User'}
-              </h3>
-              <div
-                style={{
-                  fontSize: 13,
-                  color: 'var(--md-sys-color-on-surface-variant)',
-                }}
-              >
-                {user.email || user.id}
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                <h2 style={{ margin: 0, fontSize: 16, fontWeight: 700 }}>
+                  {user.username || 'Pawsitive User'}
+                </h2>
+                <span style={{ fontSize: 12, color: 'var(--md-sys-color-on-surface-variant)' }}>
+                  {user.email || user.id}
+                </span>
               </div>
-              <div
-                style={{
-                  fontSize: 12,
-                  color: 'var(--md-sys-color-outline)',
-                  marginTop: 4,
-                }}
-              >
-                Last synced:{' '}
-                {lastSyncTs > 0
-                  ? new Date(lastSyncTs).toLocaleString()
-                  : 'Never'}
+              <div style={{ fontSize: 11.5, color: 'var(--md-sys-color-outline)', marginTop: 2 }}>
+                Last synced: {lastSyncTs > 0 ? new Date(lastSyncTs).toLocaleString() : 'Never'}
               </div>
             </div>
           </div>
@@ -648,9 +659,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <button
               type="button"
               className="m3-btn-tonal"
-              onClick={() => onSyncNow(false)}
+              onClick={() => void onSyncNow(false)}
             >
-              <span className="material-symbols-rounded" style={{ fontSize: 18 }}>
+              <span className="material-symbols-rounded" style={{ fontSize: 17 }}>
                 sync
               </span>
               Sync Now
@@ -658,12 +669,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <button
               type="button"
               className="m3-btn-outlined"
-              onClick={() => onSyncNow(true)}
+              onClick={() => void onSyncNow(true)}
             >
-              <span className="material-symbols-rounded" style={{ fontSize: 18 }}>
+              <span className="material-symbols-rounded" style={{ fontSize: 17 }}>
                 cloud_download
               </span>
-              Force Full Pull
+              Full Pull
             </button>
             <button
               type="button"
@@ -671,7 +682,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               onClick={onLogout}
               style={{ color: 'var(--md-sys-color-error)' }}
             >
-              <span className="material-symbols-rounded" style={{ fontSize: 18 }}>
+              <span className="material-symbols-rounded" style={{ fontSize: 17 }}>
                 logout
               </span>
               Sign Out
@@ -680,1631 +691,1390 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </div>
       </div>
 
-      {/* Appearance & Theme Mode */}
-      <div className="m3-card">
-        <div
-          style={{
-            display: 'flex',
-            flexWrap: 'wrap',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: 12,
-            marginBottom: 16,
-          }}
-        >
-          <div>
-            <h3 style={{ margin: 0, fontSize: 17, fontWeight: 700 }}>
-              Theme &amp; Mood Palettes
-            </h3>
-            <p
-              style={{
-                margin: '4px 0 0 0',
-                fontSize: 13,
-                color: 'var(--md-sys-color-on-surface-variant)',
-              }}
-            >
-              Matches the Pawsitive Mobile App color palettes &amp; AMOLED mode
-            </p>
-          </div>
-
-          <div className="segmented-group">
-            {(
-              [
-                { id: 'dark', label: 'Dark M3', amoled: false },
-                { id: 'amoled', label: 'AMOLED', amoled: true },
-                { id: 'light', label: 'Light', amoled: false },
-              ] as const
-            ).map((opt) => {
-              const active =
-                opt.id === 'amoled'
-                  ? settings.is_amoled
-                  : !settings.is_amoled && settings.theme_mode === opt.id;
-              return (
-                <button
-                  key={opt.id}
-                  type="button"
-                  className={`segmented-btn ${active ? 'active' : ''}`}
-                  onClick={() =>
-                    onUpdateSettings({
-                      theme_mode: (opt.id === 'amoled'
-                        ? 'dark'
-                        : opt.id) as ThemeMode,
-                      is_amoled: opt.amoled,
-                    })
-                  }
-                >
-                  {opt.label}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
-        <div
-          style={{
-            display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))',
-            gap: 12,
-          }}
-        >
-          {allPalettes.map((p) => {
-            const isSelected = p.id === settings.active_palette_id;
-            return (
-              <div
-                key={p.id}
-                onClick={() => onUpdateSettings({ active_palette_id: p.id })}
-                style={{
-                  padding: 14,
-                  borderRadius: 16,
-                  border: isSelected
-                    ? '2px solid var(--md-sys-color-primary)'
-                    : '1px solid rgba(255,255,255,0.08)',
-                  background: isSelected
-                    ? 'rgba(186, 195, 255, 0.1)'
-                    : 'var(--md-sys-color-surface)',
-                  cursor: 'pointer',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: 10,
-                }}
+      {/* Sub-tab Navigation Bar */}
+      <div className="subtab-bar-wrap">
+        <div className="subtab-scroll">
+          <div className="segmented-group" role="tablist" aria-label="Settings sections">
+            {SETTINGS_TABS.map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={activeSubTab === tab.id}
+                className={`segmented-btn ${activeSubTab === tab.id ? 'active' : ''}`}
+                onClick={() => setActiveSubTab(tab.id)}
               >
-                <div
-                  style={{
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    alignItems: 'center',
-                  }}
-                >
-                  <span style={{ fontWeight: 700, fontSize: 14 }}>{p.name}</span>
-                  {p.is_custom && (
-                    <button
-                      type="button"
-                      className="m3-icon-btn"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onDeleteCustomPalette(p.id);
-                      }}
-                      style={{
-                        width: 26,
-                        height: 26,
-                        color: 'var(--md-sys-color-error)',
-                      }}
-                    >
-                      <span
-                        className="material-symbols-rounded"
-                        style={{ fontSize: 16 }}
-                      >
-                        delete
-                      </span>
-                    </button>
-                  )}
-                </div>
-                <div style={{ display: 'flex', gap: 6 }}>
-                  {p.colors.map((argb, idx) => (
-                    <div
-                      key={idx}
-                      style={{
-                        flex: 1,
-                        height: 22,
-                        borderRadius: 6,
-                        background: argbToHex(argb),
-                      }}
-                    />
-                  ))}
-                </div>
-              </div>
-            );
-          })}
-        </div>
-
-        {/* Custom Palette Creator */}
-        <div
-          style={{
-            marginTop: 16,
-            paddingTop: 16,
-            borderTop: '1px solid rgba(255,255,255,0.06)',
-            display: 'flex',
-            flexWrap: 'wrap',
-            gap: 12,
-            alignItems: 'center',
-          }}
-        >
-          <input
-            type="text"
-            value={newPalName}
-            onChange={(e) => setNewPalName(e.target.value)}
-            placeholder="Custom palette name..."
-            style={{
-              padding: '9px 14px',
-              borderRadius: 10,
-              border: '1px solid rgba(255,255,255,0.12)',
-              background: 'var(--md-sys-color-surface)',
-              color: 'var(--md-sys-color-on-surface)',
-              fontSize: 13,
-              outline: 'none',
-            }}
-          />
-          <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-            {newPalColors.map((hex, i) => (
-              <input
-                key={i}
-                type="color"
-                value={hex}
-                onChange={(e) =>
-                  setNewPalColors((prev) =>
-                    prev.map((c, idx) => (idx === i ? e.target.value : c)),
-                  )
-                }
-                style={{
-                  width: 34,
-                  height: 34,
-                  border: 'none',
-                  borderRadius: 8,
-                  cursor: 'pointer',
-                  background: 'transparent',
-                }}
-                title={`Score ${i + 1} color`}
-              />
+                <span className="material-symbols-rounded" style={{ fontSize: 16 }}>
+                  {tab.icon}
+                </span>
+                {tab.label}
+              </button>
             ))}
           </div>
-          <button
-            type="button"
-            className="m3-btn-tonal"
-            onClick={handleAddPalette}
-          >
-            <span className="material-symbols-rounded" style={{ fontSize: 18 }}>
-              palette
-            </span>
-            Create Palette
-          </button>
         </div>
       </div>
 
-      {/* Template Categories & Custom Tags Manager */}
-      <div className="m3-card">
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            flexWrap: 'wrap',
-            gap: 10,
-            marginBottom: 12,
-          }}
-        >
-          <h3 style={{ margin: 0, fontSize: 17, fontWeight: 700 }}>
-            Tracking Categories &amp; Habits
-          </h3>
-          <button
-            type="button"
-            className="m3-btn-tonal"
-            onClick={handleRunDeduplication}
-            disabled={isDeduplicating}
-            style={{ fontSize: 13, display: 'inline-flex', alignItems: 'center', gap: 6 }}
-            title="Scan and merge duplicate activities, emotions, categories, and entries"
-          >
-            <span className="material-symbols-rounded" style={{ fontSize: 18 }}>
-              auto_fix_high
-            </span>
-            {isDeduplicating ? 'Deduplicating...' : 'Auto-Deduplicate'}
-          </button>
-        </div>
-        {dedupStatus && (
-          <div
-            style={{
-              padding: '8px 12px',
-              borderRadius: 8,
-              background: 'rgba(102, 187, 106, 0.12)',
-              border: '1px solid rgba(102, 187, 106, 0.3)',
-              color: 'var(--md-sys-color-primary)',
-              fontSize: 12.5,
-              fontWeight: 600,
-              marginBottom: 12,
-            }}
-          >
-            {dedupStatus}
-          </div>
-        )}
-        <div
-          style={{
-            display: 'flex',
-            flexDirection: 'column',
-            gap: 12,
-            marginBottom: 16,
-          }}
-        >
-          {categories.map((cat, idx) => {
-            const catTags = tags.filter(
-              (t) =>
-                !t.is_deleted &&
-                (t.category_id === cat.id ||
-                  t.category_id?.toLowerCase() === cat.name.toLowerCase() ||
-                  t.category_id?.toLowerCase() === cat.id.toLowerCase()),
-            );
-            const seenTagNames = new Set<string>();
-            const distinctCatTags = catTags.filter((t) => {
-              const key = (t.name || '').trim().toLowerCase();
-              if (!key || seenTagNames.has(key)) return false;
-              seenTagNames.add(key);
-              return true;
-            });
-            const isEditing = editingCatId === cat.id;
-            const isAddingTag = addingTagCatId === cat.id;
-
-            return (
-              <div
-                key={cat.id}
-                style={{
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: 10,
-                  padding: '12px 16px',
-                  borderRadius: 14,
-                  background: 'var(--md-sys-color-surface)',
-                  border: '1px solid rgba(255,255,255,0.06)',
-                }}
-              >
-                <div
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    flexWrap: 'wrap',
-                    gap: 8,
-                  }}
-                >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-                    <span
-                      className="material-symbols-rounded"
-                      style={{ color: 'var(--md-sys-color-primary)', fontSize: 22 }}
-                    >
-                      {cat.type === 'counter'
-                        ? 'water_drop'
-                        : cat.type === 'duration'
-                          ? 'timer'
-                          : 'sell'}
-                    </span>
-                    <div>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                        <span style={{ fontWeight: 700, fontSize: 15 }}>
-                          {cat.name}
-                        </span>
-                        {cat.type === 'counter' && cat.unit && (
-                          <span
-                            style={{
-                              padding: '2px 8px',
-                              borderRadius: 6,
-                              background: 'rgba(186, 195, 255, 0.14)',
-                              color: 'var(--md-sys-color-primary)',
-                              fontSize: 11,
-                              fontWeight: 700,
-                            }}
-                          >
-                            Unit: {cat.unit}
-                          </span>
-                        )}
-                      </div>
-                      <div
-                        style={{
-                          fontSize: 11,
-                          color: 'var(--md-sys-color-outline)',
-                          textTransform: 'uppercase',
-                          marginTop: 2,
-                        }}
-                      >
-                        {cat.type === 'counter'
-                          ? 'Counter Habit'
-                          : cat.type === 'duration'
-                            ? 'Duration Habit'
-                            : 'Tag Group'}
-                      </div>
-                    </div>
-                  </div>
-
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-                    <button
-                      type="button"
-                      className="m3-icon-btn"
-                      disabled={idx === 0}
-                      onClick={() => handleMoveCategory(idx, 'up')}
-                      title="Move Up"
-                    >
-                      <span className="material-symbols-rounded" style={{ fontSize: 18 }}>
-                        arrow_upward
-                      </span>
-                    </button>
-                    <button
-                      type="button"
-                      className="m3-icon-btn"
-                      disabled={idx === categories.length - 1}
-                      onClick={() => handleMoveCategory(idx, 'down')}
-                      title="Move Down"
-                    >
-                      <span className="material-symbols-rounded" style={{ fontSize: 18 }}>
-                        arrow_downward
-                      </span>
-                    </button>
-                    <button
-                      type="button"
-                      className="m3-icon-btn"
-                      onClick={() =>
-                        isEditing ? setEditingCatId(null) : handleStartEditCat(cat)
-                      }
-                      title="Edit Category & Unit"
-                    >
-                      <span className="material-symbols-rounded" style={{ fontSize: 18 }}>
-                        {isEditing ? 'close' : 'edit'}
-                      </span>
-                    </button>
-                    {(cat.type === 'tag' ||
-                      cat.type === 'sport' ||
-                      cat.type === 'nested') && (
-                      <button
-                        type="button"
-                        className="m3-icon-btn-tonal"
-                        onClick={() =>
-                          setAddingTagCatId(isAddingTag ? null : cat.id)
-                        }
-                        title="Add Tag to Group"
-                      >
-                        <span className="material-symbols-rounded" style={{ fontSize: 18 }}>
-                          {isAddingTag ? 'close' : 'add'}
-                        </span>
-                      </button>
-                    )}
-                    {!cat.is_default && (
-                      <button
-                        type="button"
-                        className="m3-icon-btn"
-                        onClick={() => onDeleteCategory(cat.id)}
-                        style={{ color: 'var(--md-sys-color-error)' }}
-                        title="Delete Category"
-                      >
-                        <span
-                          className="material-symbols-rounded"
-                          style={{ fontSize: 18 }}
-                        >
-                          delete
-                        </span>
-                      </button>
-                    )}
-                  </div>
-                </div>
-
-                {/* Inline Edit Form for Name & Unit */}
-                {isEditing && (
-                  <div
-                    style={{
-                      display: 'flex',
-                      flexWrap: 'wrap',
-                      gap: 8,
-                      padding: 10,
-                      borderRadius: 10,
-                      background: 'rgba(255,255,255,0.03)',
-                      alignItems: 'center',
-                    }}
-                  >
-                    <input
-                      type="text"
-                      value={editingName}
-                      onChange={(e) => setEditingName(e.target.value)}
-                      placeholder="Category name"
-                      style={{
-                        padding: '6px 12px',
-                        borderRadius: 8,
-                        border: '1px solid var(--md-sys-color-outline-variant)',
-                        background: 'var(--md-sys-color-surface-container)',
-                        color: 'var(--md-sys-color-on-surface)',
-                        fontSize: 13,
-                        outline: 'none',
-                        flex: 1,
-                        minWidth: 140,
-                      }}
-                    />
-                    {cat.type === 'counter' && (
-                      <input
-                        type="text"
-                        value={editingUnit}
-                        onChange={(e) => setEditingUnit(e.target.value)}
-                        placeholder="Unit (e.g. glasses, km, times)"
-                        style={{
-                          padding: '6px 12px',
-                          borderRadius: 8,
-                          border: '1px solid var(--md-sys-color-outline-variant)',
-                          background: 'var(--md-sys-color-surface-container)',
-                          color: 'var(--md-sys-color-on-surface)',
-                          fontSize: 13,
-                          outline: 'none',
-                          width: 180,
-                        }}
-                      />
-                    )}
-                    <button
-                      type="button"
-                      className="m3-btn-filled"
-                      onClick={() => handleSaveCatEdit(cat)}
-                      style={{ padding: '6px 14px', fontSize: 12.5 }}
-                    >
-                      Save
-                    </button>
-                    <button
-                      type="button"
-                      className="m3-btn-outlined"
-                      onClick={() => setEditingCatId(null)}
-                      style={{ padding: '6px 12px', fontSize: 12.5 }}
-                    >
-                      Cancel
-                    </button>
-                  </div>
-                )}
-
-                {/* Add Tag to this category */}
-                {isAddingTag && (
-                  <div
-                    style={{
-                      display: 'flex',
-                      gap: 8,
-                      alignItems: 'center',
-                      padding: 8,
-                      borderRadius: 10,
-                      background: 'rgba(255,255,255,0.03)',
-                    }}
-                  >
-                    <input
-                      type="text"
-                      value={newTagName}
-                      onChange={(e) => setNewTagName(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') {
-                          e.preventDefault();
-                          handleAddTagToCategory(cat);
-                        }
-                      }}
-                      placeholder={`New tag name for ${cat.name}...`}
-                      style={{
-                        flex: 1,
-                        padding: '6px 12px',
-                        borderRadius: 8,
-                        border: '1px solid var(--md-sys-color-outline-variant)',
-                        background: 'var(--md-sys-color-surface-container)',
-                        color: 'var(--md-sys-color-on-surface)',
-                        fontSize: 13,
-                        outline: 'none',
-                      }}
-                    />
-                    <button
-                      type="button"
-                      className="m3-btn-tonal"
-                      onClick={() => handleAddTagToCategory(cat)}
-                      style={{ padding: '6px 14px', fontSize: 12.5 }}
-                    >
-                      Add Tag
-                    </button>
-                  </div>
-                )}
-
-                {/* Tags in group */}
-                {(cat.type === 'tag' ||
-                  cat.type === 'sport' ||
-                  cat.type === 'nested') && (
-                  <div>
-                    {distinctCatTags.length > 0 ? (
-                      <div className="chip-group">
-                        {distinctCatTags.map((t) => (
-                          <span
-                            key={t.id}
-                            className="tag-chip"
-                            style={{ padding: '4px 10px', fontSize: 12 }}
-                          >
-                            {t.name}
-                            <button
-                              type="button"
-                              onClick={() => onDeleteTag(t.id)}
-                              style={{
-                                background: 'none',
-                                border: 'none',
-                                color: 'inherit',
-                                cursor: 'pointer',
-                                padding: 0,
-                                display: 'inline-flex',
-                              }}
-                              title="Delete Tag"
-                            >
-                              <span
-                                className="material-symbols-rounded"
-                                style={{ fontSize: 14 }}
-                              >
-                                close
-                              </span>
-                            </button>
-                          </span>
-                        ))}
-                      </div>
-                    ) : (
-                      <span
-                        style={{
-                          fontSize: 12,
-                          color: 'var(--md-sys-color-outline)',
-                          fontStyle: 'italic',
-                        }}
-                      >
-                        No tags in this group yet. Click + to add tags.
-                      </span>
-                    )}
-                  </div>
-                )}
-              </div>
-            );
-          })}
-        </div>
-
-        {/* Add New Category Bar with Unit Input */}
-        <div
-          style={{
-            display: 'flex',
-            flexWrap: 'wrap',
-            gap: 10,
-            alignItems: 'center',
-          }}
-        >
-          <input
-            type="text"
-            value={newCatName}
-            onChange={(e) => setNewCatName(e.target.value)}
-            placeholder="New category or habit name..."
-            style={{
-              flex: 1,
-              minWidth: 160,
-              padding: '9px 14px',
-              borderRadius: 10,
-              border: '1px solid rgba(255,255,255,0.12)',
-              background: 'var(--md-sys-color-surface)',
-              color: 'var(--md-sys-color-on-surface)',
-              fontSize: 13,
-              outline: 'none',
-            }}
-          />
-          <select
-            value={newCatType}
-            onChange={(e) =>
-              setNewCatType(e.target.value as 'tag' | 'counter' | 'duration')
-            }
-            style={{
-              padding: '9px 14px',
-              borderRadius: 10,
-              border: '1px solid rgba(255,255,255,0.12)',
-              background: 'var(--md-sys-color-surface)',
-              color: 'var(--md-sys-color-on-surface)',
-              fontSize: 13,
-              outline: 'none',
-            }}
-          >
-            <option value="tag">Tag Group</option>
-            <option value="counter">Counter Habit (+ / -)</option>
-            <option value="duration">Duration Habit (Hours &amp; Minutes)</option>
-          </select>
-          {newCatType === 'counter' && (
-            <input
-              type="text"
-              value={newCatUnit}
-              onChange={(e) => setNewCatUnit(e.target.value)}
-              placeholder="Unit (e.g. glasses, km, times)"
-              style={{
-                width: 140,
-                padding: '9px 14px',
-                borderRadius: 10,
-                border: '1px solid rgba(255,255,255,0.12)',
-                background: 'var(--md-sys-color-surface)',
-                color: 'var(--md-sys-color-on-surface)',
-                fontSize: 13,
-                outline: 'none',
-              }}
-            />
-          )}
-          <button
-            type="button"
-            className="m3-btn-tonal"
-            onClick={handleAddCategory}
-          >
-            <span className="material-symbols-rounded" style={{ fontSize: 18 }}>
-              add
-            </span>
-            Add Category
-          </button>
-        </div>
-      </div>
-
-      {/* Daily Reminders & Browser Notifications */}
-      <div className="m3-card">
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            flexWrap: 'wrap',
-            gap: 12,
-            marginBottom: 12,
-          }}
-        >
-          <div>
-            <h3 style={{ margin: 0, fontSize: 17, fontWeight: 700 }}>
-              Daily Reminders &amp; Browser Notifications
-            </h3>
-            <p
-              style={{
-                margin: '4px 0 0 0',
-                fontSize: 13,
-                color: 'var(--md-sys-color-on-surface-variant)',
-              }}
-            >
-              Get daily notifications in your browser reminding you to log your mood and habits.
-            </p>
-          </div>
-
-          <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-            {notifPermission === 'granted' ? (
-              <>
-                <span
-                  style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: 6,
-                    padding: '6px 12px',
-                    borderRadius: 8,
-                    background: 'rgba(102, 187, 106, 0.15)',
-                    color: '#66bb6a',
-                    fontSize: 12,
-                    fontWeight: 700,
-                  }}
-                >
-                  <span className="material-symbols-rounded" style={{ fontSize: 16 }}>
-                    notifications_active
+      {/* TAB 1: GENERAL (Theme, Palettes, Daily Reminders) */}
+      {activeSubTab === 'general' && (
+        <>
+          <div className="m3-card">
+            <div className="m3-section-header">
+              <div>
+                <h3 className="m3-section-title">
+                  <span className="material-symbols-rounded" style={{ color: 'var(--md-sys-color-primary)', fontSize: 20 }}>
+                    palette
                   </span>
-                  Active
-                </span>
-                <button
-                  type="button"
-                  className="m3-btn-outlined"
-                  onClick={handleTestNotification}
-                  title="Send test notification"
-                >
-                  Test Notification
-                </button>
-              </>
-            ) : notifPermission === 'denied' ? (
-              <span
-                title="Your browser has blocked notifications for this site. Click the lock icon in the address bar to allow them, then reload."
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 6,
-                  padding: '6px 12px',
-                  borderRadius: 8,
-                  background: 'rgba(239, 83, 80, 0.15)',
-                  color: 'var(--md-sys-color-error)',
-                  fontSize: 12,
-                  fontWeight: 700,
-                  cursor: 'help',
-                }}
-              >
-                <span className="material-symbols-rounded" style={{ fontSize: 16 }}>
-                  notifications_off
-                </span>
-                Blocked in Browser
-              </span>
-            ) : notifPermission === 'unsupported' ? (
-              <span
-                title="This browser (or context) cannot display notifications. On iOS/iPadOS, install Pawsitive as a home-screen app first."
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 6,
-                  padding: '6px 12px',
-                  borderRadius: 8,
-                  background: 'rgba(255, 179, 0, 0.15)',
-                  color: 'var(--md-sys-color-on-surface-variant)',
-                  fontSize: 12,
-                  fontWeight: 700,
-                  cursor: 'help',
-                }}
-              >
-                <span className="material-symbols-rounded" style={{ fontSize: 16 }}>
-                  notifications_paused
-                </span>
-                Not Supported Here
-              </span>
-            ) : (
-              <button
-                type="button"
-                className="m3-btn-filled"
-                onClick={handleRequestNotifPermission}
-              >
-                <span className="material-symbols-rounded" style={{ fontSize: 18 }}>
-                  notifications
-                </span>
-                Enable Notifications
-              </button>
-            )}
-          </div>
-        </div>
-
-        {/* Reminders List */}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginTop: 16 }}>
-          {reminders.filter((r) => !r.is_deleted).length === 0 ? (
-            <p
-              style={{
-                fontSize: 13,
-                color: 'var(--md-sys-color-outline)',
-                margin: '8px 0',
-              }}
-            >
-              No reminders scheduled. Add your first reminder below!
-            </p>
-          ) : (
-            reminders
-              .filter((r) => !r.is_deleted)
-              .map((rem) => (
-                <div
-                  key={rem.id}
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    padding: '10px 14px',
-                    borderRadius: 12,
-                    background: 'var(--md-sys-color-surface)',
-                    border: '1px solid rgba(255,255,255,0.06)',
-                  }}
-                >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-                    <input
-                      type="time"
-                      value={rem.time}
-                      onChange={(e) =>
-                        onSaveReminder({
-                          ...rem,
-                          time: e.target.value || rem.time,
-                          updated_at: Date.now(),
-                          is_synced: false,
-                        })
-                      }
-                      style={{
-                        background: 'transparent',
-                        border: '1px solid rgba(255,255,255,0.14)',
-                        borderRadius: 8,
-                        color: 'var(--md-sys-color-on-surface)',
-                        padding: '4px 8px',
-                        fontSize: 14,
-                        fontWeight: 700,
-                        outline: 'none',
-                      }}
-                    />
-                    <div>
-                      <div style={{ fontSize: 14, fontWeight: 600 }}>{rem.body || rem.title}</div>
-                      <div style={{ fontSize: 11, color: 'var(--md-sys-color-outline)' }}>
-                        Daily ({rem.time})
-                      </div>
-                    </div>
-                  </div>
-
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                    <button
-                      type="button"
-                      className={`tag-chip ${rem.is_enabled ? 'selected' : ''}`}
-                      style={{ fontSize: 12, padding: '4px 10px' }}
-                      onClick={() =>
-                        onSaveReminder({
-                          ...rem,
-                          is_enabled: !rem.is_enabled,
-                          updated_at: Date.now(),
-                          is_synced: false,
-                        })
-                      }
-                    >
-                      {rem.is_enabled ? 'Enabled' : 'Disabled'}
-                    </button>
-                    <button
-                      type="button"
-                      className="m3-icon-btn"
-                      onClick={() => onDeleteReminder(rem.id)}
-                      style={{ color: 'var(--md-sys-color-error)' }}
-                      title="Delete reminder"
-                    >
-                      <span className="material-symbols-rounded" style={{ fontSize: 18 }}>
-                        delete
-                      </span>
-                    </button>
-                  </div>
-                </div>
-              ))
-          )}
-        </div>
-
-        {/* Add Reminder Form */}
-        {isAddingReminder ? (
-          <div
-            style={{
-              marginTop: 14,
-              padding: 12,
-              borderRadius: 12,
-              background: 'var(--md-sys-color-surface)',
-              border: '1px solid rgba(255,255,255,0.1)',
-              display: 'flex',
-              flexDirection: 'column',
-              gap: 10,
-            }}
-          >
-            <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
-              <input
-                type="time"
-                value={newReminderTime}
-                onChange={(e) => setNewReminderTime(e.target.value)}
-                style={{
-                  padding: '8px 12px',
-                  borderRadius: 8,
-                  border: '1px solid rgba(255,255,255,0.14)',
-                  background: 'var(--md-sys-color-surface)',
-                  color: 'var(--md-sys-color-on-surface)',
-                  fontSize: 14,
-                  fontWeight: 700,
-                  outline: 'none',
-                }}
-              />
-              <input
-                type="text"
-                value={newReminderMessage}
-                onChange={(e) => setNewReminderMessage(e.target.value)}
-                placeholder="Reminder message..."
-                style={{
-                  flex: 1,
-                  minWidth: 200,
-                  padding: '8px 12px',
-                  borderRadius: 8,
-                  border: '1px solid rgba(255,255,255,0.14)',
-                  background: 'var(--md-sys-color-surface)',
-                  color: 'var(--md-sys-color-on-surface)',
-                  fontSize: 13,
-                  outline: 'none',
-                }}
-              />
-            </div>
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-              <button
-                type="button"
-                className="m3-btn-outlined"
-                onClick={() => setIsAddingReminder(false)}
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                className="m3-btn-filled"
-                onClick={handleCreateReminder}
-              >
-                Save Reminder
-              </button>
-            </div>
-          </div>
-        ) : (
-          <div style={{ marginTop: 14 }}>
-            <button
-              type="button"
-              className="m3-btn-tonal"
-              onClick={() => setIsAddingReminder(true)}
-            >
-              <span className="material-symbols-rounded" style={{ fontSize: 18 }}>
-                add_alarm
-              </span>
-              Add Reminder
-            </button>
-          </div>
-        )}
-      </div>
-
-      {/* End-to-End Encryption (E2EE) vault */}
-      <div className="m3-card">
-        <h3 style={{ margin: '0 0 6px 0', fontSize: 17, fontWeight: 700 }}>
-          End-to-End Encryption
-        </h3>
-        <p
-          style={{
-            margin: '0 0 14px 0',
-            fontSize: 13,
-            color: 'var(--md-sys-color-on-surface-variant)',
-          }}
-        >
-          Lock your journal with a passphrase. Synced entries and reminders become
-          ciphertext on the server — not even the backend can read them. Heart-rate
-          telemetry stays in the clear for your wearable streams.
-        </p>
-
-        {vaultError && (
-          <div
-            style={{
-              padding: 10,
-              borderRadius: 10,
-              background: 'rgba(239, 83, 80, 0.14)',
-              color: 'var(--md-sys-color-error)',
-              fontSize: 13,
-              marginBottom: 10,
-            }}
-          >
-            {vaultError}
-          </div>
-        )}
-        {vaultNotice && (
-          <div
-            style={{
-              padding: 10,
-              borderRadius: 10,
-              background: 'rgba(102, 187, 106, 0.14)',
-              color: 'var(--md-sys-color-on-surface)',
-              fontSize: 13,
-              marginBottom: 10,
-              wordBreak: 'break-word',
-            }}
-          >
-            {vaultNotice}
-          </div>
-        )}
-
-        {vaultStatus === 'off' && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-            <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-              <input
-                type="password"
-                placeholder="Vault passphrase (min 8 chars)"
-                value={vaultPass}
-                onChange={(e) => setVaultPass(e.target.value)}
-                style={{
-                  flex: 1,
-                  minWidth: 220,
-                  padding: '9px 12px',
-                  borderRadius: 10,
-                  border: '1px solid rgba(255,255,255,0.14)',
-                  background: 'var(--md-sys-color-surface)',
-                  color: 'var(--md-sys-color-on-surface)',
-                  fontSize: 13,
-                }}
-              />
-              <input
-                type="password"
-                placeholder="Confirm passphrase"
-                value={vaultConfirm}
-                onChange={(e) => setVaultConfirm(e.target.value)}
-                style={{
-                  flex: 1,
-                  minWidth: 220,
-                  padding: '9px 12px',
-                  borderRadius: 10,
-                  border: '1px solid rgba(255,255,255,0.14)',
-                  background: 'var(--md-sys-color-surface)',
-                  color: 'var(--md-sys-color-on-surface)',
-                  fontSize: 13,
-                }}
-              />
-            </div>
-            <button
-              type="button"
-              className="m3-btn-filled"
-              onClick={handleEnableVault}
-              disabled={vaultBusy}
-            >
-              <span className="material-symbols-rounded" style={{ fontSize: 18 }}>
-                lock
-              </span>
-              {vaultBusy ? 'Encrypting journal…' : 'Enable Encryption'}
-            </button>
-            <p style={{ fontSize: 12, color: 'var(--md-sys-color-outline)', margin: 0 }}>
-              A recovery kit file downloads immediately after enabling — store it outside
-              this browser. Without it, a forgotten passphrase means permanently unreadable
-              entries.
-            </p>
-          </div>
-        )}
-
-        {vaultStatus === 'locked' && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-            <span
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: 6,
-                padding: '6px 12px',
-                borderRadius: 8,
-                fontSize: 12,
-                fontWeight: 700,
-                background: 'rgba(255, 179, 0, 0.15)',
-                color: 'var(--md-sys-color-on-surface-variant)',
-                alignSelf: 'flex-start',
-              }}
-            >
-              <span className="material-symbols-rounded" style={{ fontSize: 16 }}>
-                lock
-              </span>
-              Vault locked — encrypted days are waiting
-            </span>
-            <input
-              type="password"
-              placeholder="Vault passphrase"
-              value={vaultPass}
-              onChange={(e) => setVaultPass(e.target.value)}
-              style={{
-                padding: '9px 12px',
-                borderRadius: 10,
-                border: '1px solid rgba(255,255,255,0.14)',
-                background: 'var(--md-sys-color-surface)',
-                color: 'var(--md-sys-color-on-surface)',
-                fontSize: 13,
-                maxWidth: 360,
-              }}
-            />
-            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-              <button
-                type="button"
-                className="m3-btn-filled"
-                onClick={handleUnlockVault}
-                disabled={vaultBusy}
-              >
-                <span className="material-symbols-rounded" style={{ fontSize: 18 }}>
-                  unlock
-                </span>
-                Unlock
-              </button>
-              <button
-                type="button"
-                className="m3-btn-outlined"
-                onClick={handleDisableVault}
-                disabled={vaultBusy}
-                title="Disabling requires decrypting — unlock first"
-              >
-                Disable Encryption
-              </button>
-            </div>
-          </div>
-        )}
-
-        {vaultStatus === 'unlocked' && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-            <span
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: 6,
-                padding: '6px 12px',
-                borderRadius: 8,
-                fontSize: 12,
-                fontWeight: 700,
-                background: 'rgba(102, 187, 106, 0.15)',
-                color: '#66bb6a',
-                alignSelf: 'flex-start',
-              }}
-            >
-              <span className="material-symbols-rounded" style={{ fontSize: 16 }}>
-                enhanced_encryption
-              </span>
-              Active — this journal syncs encrypted
-            </span>
-            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-              <button
-                type="button"
-                className="m3-btn-outlined"
-                onClick={() => downloadRecoveryKit('Fresh kit re-issued.')}
-                disabled={vaultBusy}
-              >
-                <span className="material-symbols-rounded" style={{ fontSize: 18 }}>
-                  download
-                </span>
-                Download Recovery Kit
-              </button>
-              <button
-                type="button"
-                className="m3-btn-outlined"
-                onClick={handleDisableVault}
-                disabled={vaultBusy}
-              >
-                <span className="material-symbols-rounded" style={{ fontSize: 18 }}>
-                  lock_open
-                </span>
-                Disable Encryption
-              </button>
-            </div>
-            <p style={{ fontSize: 12, color: 'var(--md-sys-color-outline)', margin: 0 }}>
-              This device auto-unlocks after sign-in via its stored device key (it never
-              leaves the browser).
-            </p>
-          </div>
-        )}
-      </div>
-
-      {/* Personal Access Tokens (PATs) for Mobile App & Wearable Sync */}
-      <div className="m3-card">
-        <h3 style={{ margin: '0 0 6px 0', fontSize: 17, fontWeight: 700 }}>
-          Personal Access Tokens (API Keys)
-        </h3>
-        <p
-          style={{
-            margin: '0 0 14px 0',
-            fontSize: 13,
-            color: 'var(--md-sys-color-on-surface-variant)',
-          }}
-        >
-          Generate scoped personal access tokens (`paw_pat_...`) for the Android App, wearable
-          streams, or external integrations. Grant only the scopes each client needs — tokens can read but
-          never exceed your account.
-        </p>
-
-        {/* Fine-grained scope picker */}
-        <div
-          style={{
-            margin: '0 0 14px 0',
-            padding: 12,
-            borderRadius: 12,
-            border: '1px solid rgba(255,255,255,0.10)',
-            background: 'var(--md-sys-color-surface)',
-            display: 'flex',
-            flexDirection: 'column',
-            gap: 8,
-          }}
-        >
-          <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--md-sys-color-on-surface)' }}>
-            Token Scopes ({selectedScopes.length === 0 ? 'none selected' : selectedScopes.includes('*') ? 'full access' : selectedScopes.length})
-          </div>
-          {TOKEN_SCOPE_GROUPS.map((group) => (
-            <div key={group.group}>
-              <div
-                style={{
-                  fontSize: 11,
-                  fontWeight: 700,
-                  textTransform: 'uppercase',
-                  letterSpacing: 0.5,
-                  color: 'var(--md-sys-color-outline)',
-                  margin: '2px 0',
-                }}
-              >
-                {group.group}
+                  Theme &amp; Mood Palettes
+                </h3>
+                <p className="m3-section-subtitle">
+                  Synced across web and mobile clients, including true-black AMOLED mode.
+                </p>
               </div>
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-                {group.scopes.map((scope) => {
-                  const checked = selectedScopes.includes(scope.id);
+
+              <div className="segmented-group">
+                {(
+                  [
+                    { id: 'dark', label: 'Dark M3', amoled: false },
+                    { id: 'amoled', label: 'AMOLED', amoled: true },
+                    { id: 'light', label: 'Light', amoled: false },
+                  ] as const
+                ).map((opt) => {
+                  const active =
+                    opt.id === 'amoled'
+                      ? settings.is_amoled
+                      : !settings.is_amoled && settings.theme_mode === opt.id;
                   return (
-                    <label
-                      key={scope.id}
-                      title={scope.desc}
-                      style={{
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: 6,
-                        padding: '6px 12px',
-                        borderRadius: 8,
-                        border: `1px solid ${checked ? 'var(--md-sys-color-primary)' : 'rgba(255,255,255,0.12)'}`,
-                        background: checked ? 'rgba(25, 118, 210, 0.18)' : 'rgba(255,255,255,0.03)',
-                        color: checked
-                          ? 'var(--md-sys-color-primary)'
-                          : 'var(--md-sys-color-on-surface)',
-                        fontSize: 12,
-                        cursor: 'pointer',
-                        userSelect: 'none',
-                        transition: 'all 0.15s ease',
-                      }}
+                    <button
+                      key={opt.id}
+                      type="button"
+                      className={`segmented-btn ${active ? 'active' : ''}`}
+                      onClick={() =>
+                        void onUpdateSettings({
+                          theme_mode: (opt.id === 'amoled' ? 'dark' : opt.id) as ThemeMode,
+                          is_amoled: opt.amoled,
+                        })
+                      }
                     >
-                      <input
-                        type="checkbox"
-                        checked={checked}
-                        onChange={() => handleToggleScope(scope.id)}
-                        style={{ accentColor: 'var(--md-sys-color-primary)', margin: 0 }}
-                      />
-                      <span style={{ fontWeight: 600 }}>{scope.label}</span>
-                      <code style={{ fontSize: 10, opacity: 0.65 }}>({scope.id})</code>
-                    </label>
+                      {opt.label}
+                    </button>
                   );
                 })}
               </div>
             </div>
-          ))}
-        </div>
 
-        {createdRawToken && (
-          <div
-            style={{
-              padding: 12,
-              borderRadius: 12,
-              background: 'rgba(102, 187, 106, 0.14)',
-              border: '1px solid rgba(102, 187, 106, 0.4)',
-              marginBottom: 14,
-              fontSize: 13,
-              wordBreak: 'break-all',
-            }}
-          >
-            <strong>Copy your new token now (shown once):</strong>
-            <div
-              style={{
-                marginTop: 6,
-                fontFamily: 'monospace',
-                padding: '8px 10px',
-                background: 'rgba(0,0,0,0.3)',
-                borderRadius: 8,
-              }}
-            >
-              {createdRawToken}
-            </div>
-          </div>
-        )}
-
-        {tokenStatus && (
-          <div
-            style={{
-              marginBottom: 10,
-              fontSize: 12,
-              color: 'var(--md-sys-color-primary)',
-            }}
-          >
-            {tokenStatus}
-          </div>
-        )}
-
-        <div
-          style={{
-            display: 'flex',
-            flexWrap: 'wrap',
-            gap: 10,
-            marginBottom: 14,
-            alignItems: 'center',
-          }}
-        >
-          <input
-            type="text"
-            value={tokenName}
-            onChange={(e) => setTokenName(e.target.value)}
-            placeholder="Token label (e.g. Pixel 8 Pro, WatchApp)..."
-            style={{
-              flex: 2,
-              minWidth: 180,
-              padding: '9px 14px',
-              borderRadius: 10,
-              border: '1px solid rgba(255,255,255,0.12)',
-              background: 'var(--md-sys-color-surface)',
-              color: 'var(--md-sys-color-on-surface)',
-              fontSize: 13,
-              outline: 'none',
-            }}
-          />
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-            <span style={{ fontSize: 12, color: 'var(--md-sys-color-outline)' }}>
-              Expiry:
-            </span>
-            <select
-              value={tokenExpiryPreset}
-              onChange={(e) => setTokenExpiryPreset(e.target.value)}
-              style={{
-                padding: '9px 10px',
-                borderRadius: 10,
-                border: '1px solid rgba(255,255,255,0.12)',
-                background: 'var(--md-sys-color-surface)',
-                color: 'var(--md-sys-color-on-surface)',
-                fontSize: 13,
-                outline: 'none',
-              }}
-            >
-              <option value="7">7 days</option>
-              <option value="30">30 days (default)</option>
-              <option value="90">90 days</option>
-              <option value="365">1 year (365d)</option>
-              <option value="custom">Custom days...</option>
-              <option value="none">No Expiry</option>
-            </select>
-            {tokenExpiryPreset === 'custom' && (
-              <input
-                type="number"
-                min={1}
-                max={3650}
-                value={tokenCustomDays}
-                onChange={(e) =>
-                  setTokenCustomDays(Math.max(1, parseInt(e.target.value, 10) || 1))
-                }
-                style={{
-                  width: 70,
-                  padding: '9px 8px',
-                  borderRadius: 10,
-                  border: '1px solid rgba(255,255,255,0.12)',
-                  background: 'var(--md-sys-color-surface)',
-                  color: 'var(--md-sys-color-on-surface)',
-                  fontSize: 13,
-                  outline: 'none',
-                }}
-              />
-            )}
-          </div>
-          <button
-            type="button"
-            className="m3-btn-tonal"
-            onClick={handleCreateToken}
-          >
-            <span className="material-symbols-rounded" style={{ fontSize: 18 }}>
-              key
-            </span>
-            Generate Token
-          </button>
-        </div>
-
-        {tokens.length > 0 && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-            {tokens.map((tok) => {
-              const now = Date.now();
-              const hasExpiry = tok.expires_at !== null && tok.expires_at !== undefined;
-              const isExpired = hasExpiry && (tok.expires_at as number) <= now;
-              const daysLeft = hasExpiry
-                ? Math.ceil(((tok.expires_at as number) - now) / (86400 * 1000))
-                : null;
-              const expiryDateStr = hasExpiry
-                ? new Date(tok.expires_at as number).toLocaleDateString()
-                : null;
-
-              return (
-                <div
-                  key={tok.id}
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    padding: '10px 14px',
-                    borderRadius: 12,
-                    background: 'var(--md-sys-color-surface)',
-                    opacity: isExpired ? 0.75 : 1,
-                  }}
-                >
-                  <div>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                      <span style={{ fontWeight: 600, fontSize: 14 }}>{tok.name}</span>
-                      {hasExpiry ? (
-                        <span
-                          style={{
-                            display: 'inline-block',
-                            padding: '1px 7px',
-                            borderRadius: 999,
-                            fontSize: 10,
-                            fontWeight: 600,
-                            border: '1px solid rgba(255,255,255,0.12)',
-                            background: isExpired
-                              ? 'rgba(239, 83, 80, 0.16)'
-                              : daysLeft !== null && daysLeft <= 7
-                                ? 'rgba(251, 140, 0, 0.16)'
-                                : 'transparent',
-                            color: isExpired
-                              ? 'var(--md-sys-color-error)'
-                              : daysLeft !== null && daysLeft <= 7
-                                ? '#FB8C00'
-                                : 'var(--md-sys-color-outline)',
-                          }}
-                        >
-                          {isExpired
-                            ? `Expired (${expiryDateStr})`
-                            : `Expires in ${daysLeft}d (${expiryDateStr})`}
-                        </span>
-                      ) : (
-                        <span
-                          style={{
-                            display: 'inline-block',
-                            padding: '1px 7px',
-                            borderRadius: 999,
-                            fontSize: 10,
-                            fontWeight: 600,
-                            color: 'var(--md-sys-color-outline)',
-                            border: '1px solid rgba(255,255,255,0.12)',
-                          }}
-                        >
-                          No expiry
-                        </span>
-                      )}
-                    </div>
+            <div className="palette-grid">
+              {allPalettes.map((p) => {
+                const isSelected = p.id === settings.active_palette_id;
+                return (
+                  <div
+                    key={p.id}
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => void onUpdateSettings({ active_palette_id: p.id })}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        void onUpdateSettings({ active_palette_id: p.id });
+                      }
+                    }}
+                    style={{
+                      padding: 12,
+                      borderRadius: 14,
+                      border: isSelected
+                        ? '2px solid var(--md-sys-color-primary)'
+                        : '1px solid var(--md-sys-color-outline-variant)',
+                      background: isSelected
+                        ? 'rgba(186, 195, 255, 0.1)'
+                        : 'var(--md-sys-color-surface)',
+                      cursor: 'pointer',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 8,
+                      transition: 'border-color 0.15s ease, background 0.15s ease',
+                    }}
+                  >
                     <div
                       style={{
-                        fontSize: 12,
-                        color: 'var(--md-sys-color-outline)',
-                        fontFamily: 'monospace',
-                        marginTop: 2,
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        gap: 4,
                       }}
                     >
-                      {tok.token_prefix}...
-                    </div>
-                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginTop: 4 }}>
-                      {(tok.scopes && tok.scopes.length > 0 ? tok.scopes : ['*']).map((s) => (
-                        <span
-                          key={s}
-                          style={{
-                            display: 'inline-block',
-                            padding: '1px 7px',
-                            borderRadius: 999,
-                            border: '1px solid rgba(255,255,255,0.12)',
-                            background: s === '*' ? 'rgba(239, 83, 80, 0.14)' : 'transparent',
-                            color:
-                              s === '*'
-                                ? 'var(--md-sys-color-error)'
-                                : 'var(--md-sys-color-outline)',
-                            fontSize: 10,
-                            fontFamily: 'monospace',
-                            fontWeight: 600,
+                      <span
+                        style={{
+                          fontWeight: 700,
+                          fontSize: 13,
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                          whiteSpace: 'nowrap',
+                        }}
+                      >
+                        {p.name}
+                      </span>
+                      {p.is_custom && (
+                        <button
+                          type="button"
+                          className="m3-icon-btn"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            void onDeleteCustomPalette(p.id);
                           }}
+                          style={{ width: 24, height: 24, color: 'var(--md-sys-color-error)' }}
+                          title="Delete palette"
                         >
-                          {s === '*' ? 'FULL ACCESS' : s}
-                        </span>
+                          <span className="material-symbols-rounded" style={{ fontSize: 15 }}>
+                            delete
+                          </span>
+                        </button>
+                      )}
+                    </div>
+                    <div style={{ display: 'flex', gap: 4 }}>
+                      {p.colors.map((argb, idx) => (
+                        <div
+                          key={idx}
+                          style={{
+                            flex: 1,
+                            height: 18,
+                            borderRadius: 5,
+                            background: argbToHex(argb),
+                          }}
+                        />
                       ))}
                     </div>
                   </div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                );
+              })}
+            </div>
+
+            {/* Collapsible Custom Palette Drawer */}
+            <div style={{ marginTop: 14, paddingTop: 14, borderTop: '1px solid var(--md-sys-color-outline-variant)' }}>
+              {!showPaletteCreator ? (
+                <button
+                  type="button"
+                  className="m3-btn-tonal"
+                  onClick={() => setShowPaletteCreator(true)}
+                >
+                  <span className="material-symbols-rounded" style={{ fontSize: 17 }}>
+                    add
+                  </span>
+                  New Custom Palette
+                </button>
+              ) : (
+                <div
+                  className="m3-surface-inset"
+                  style={{ display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'center' }}
+                >
+                  <input
+                    type="text"
+                    value={newPalName}
+                    onChange={(e) => setNewPalName(e.target.value)}
+                    placeholder="Palette name..."
+                    className="m3-input"
+                    style={{ width: 220, flex: '1 1 180px' }}
+                  />
+                  <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                    {newPalColors.map((hex, i) => (
+                      <input
+                        key={i}
+                        type="color"
+                        value={hex}
+                        onChange={(e) =>
+                          setNewPalColors((prev) =>
+                            prev.map((c, idx) => (idx === i ? e.target.value : c)),
+                          )
+                        }
+                        style={{
+                          width: 32,
+                          height: 32,
+                          border: 'none',
+                          borderRadius: 8,
+                          cursor: 'pointer',
+                          background: 'transparent',
+                        }}
+                        title={`Score ${i + 1} color`}
+                      />
+                    ))}
+                  </div>
+                  <div style={{ display: 'flex', gap: 8 }}>
                     <button
                       type="button"
-                      className="m3-icon-btn"
-                      onClick={() => handleRefreshToken(tok.id)}
-                      disabled={refreshingTokenId === tok.id || deletingTokenId === tok.id}
-                      style={{ color: 'var(--md-sys-color-primary)' }}
-                      title="Refresh / Rotate Token (Roll secret & extend expiry)"
+                      className="m3-btn-filled"
+                      onClick={() => void handleAddPalette()}
+                      disabled={!newPalName.trim()}
                     >
-                      <span
-                        className="material-symbols-rounded"
-                        style={{ fontSize: 18 }}
-                      >
-                        {refreshingTokenId === tok.id ? 'hourglass_top' : 'sync'}
-                      </span>
+                      Save Palette
                     </button>
                     <button
                       type="button"
-                      className="m3-icon-btn"
-                      onClick={() => handleRevokeToken(tok.id)}
-                      disabled={deletingTokenId === tok.id || refreshingTokenId === tok.id}
-                      style={{ color: 'var(--md-sys-color-error)' }}
-                      title="Delete Token"
+                      className="m3-btn-outlined"
+                      onClick={() => setShowPaletteCreator(false)}
                     >
-                      <span
-                        className="material-symbols-rounded"
-                        style={{ fontSize: 18 }}
-                      >
-                        {deletingTokenId === tok.id ? 'hourglass_top' : 'delete'}
-                      </span>
+                      Cancel
                     </button>
                   </div>
                 </div>
-              );
-            })}
+              )}
+            </div>
           </div>
-        )}
-      </div>
 
-      {/* Backup & Restore */}
-      <div className="m3-card">
-        <h3 style={{ margin: '0 0 8px 0', fontSize: 17, fontWeight: 700 }}>
-          JSON Backup &amp; Restore
-        </h3>
-        <p
-          style={{
-            margin: '0 0 14px 0',
-            fontSize: 13,
-            color: 'var(--md-sys-color-on-surface-variant)',
-          }}
-        >
-          Compatible with the Pawsitive Mobile App backup format.
-        </p>
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12 }}>
-          <button
-            type="button"
-            className="m3-btn-filled"
-            onClick={handleExportBackup}
-          >
-            <span className="material-symbols-rounded" style={{ fontSize: 18 }}>
-              download
-            </span>
-            Export Backup (.json)
-          </button>
-          <label className="m3-btn-outlined" style={{ cursor: 'pointer' }}>
-            <span className="material-symbols-rounded" style={{ fontSize: 18 }}>
-              upload_file
-            </span>
-            Import Backup (.json)
-            <input
-              type="file"
-              accept="application/json"
-              style={{ display: 'none' }}
-              onChange={(e) => {
-                const file = e.target.files?.[0];
-                if (file) handleImportBackup(file);
-              }}
-            />
-          </label>
-          {backupStatus && (
-            <p
+          {/* Daily Reminders & Browser Notifications */}
+          <div className="m3-card">
+            <div className="m3-section-header">
+              <div>
+                <h3 className="m3-section-title">
+                  <span className="material-symbols-rounded" style={{ color: 'var(--md-sys-color-primary)', fontSize: 20 }}>
+                    notifications
+                  </span>
+                  Daily Reminders &amp; Notifications
+                </h3>
+                <p className="m3-section-subtitle">
+                  Schedule browser check-in reminders to log your daily mood and habits.
+                </p>
+              </div>
+
+              <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                {notifPermission === 'granted' ? (
+                  <>
+                    <span
+                      className="m3-status-pill"
+                      style={{ background: 'rgba(102, 187, 106, 0.15)', color: '#66bb6a' }}
+                    >
+                      <span className="material-symbols-rounded" style={{ fontSize: 15 }}>
+                        notifications_active
+                      </span>
+                      Active
+                    </span>
+                    <button
+                      type="button"
+                      className="m3-btn-outlined"
+                      onClick={handleTestNotification}
+                    >
+                      Test
+                    </button>
+                  </>
+                ) : notifPermission === 'denied' ? (
+                  <span
+                    className="m3-status-pill"
+                    style={{ background: 'rgba(239, 83, 80, 0.15)', color: 'var(--md-sys-color-error)', cursor: 'help' }}
+                    title="Notifications are blocked in browser site settings."
+                  >
+                    <span className="material-symbols-rounded" style={{ fontSize: 15 }}>
+                      notifications_off
+                    </span>
+                    Blocked
+                  </span>
+                ) : notifPermission === 'unsupported' ? (
+                  <span
+                    className="m3-status-pill"
+                    style={{ background: 'var(--md-sys-color-surface-container)', color: 'var(--md-sys-color-outline)' }}
+                  >
+                    Not Supported
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    className="m3-btn-filled"
+                    onClick={() => void handleRequestNotifPermission()}
+                  >
+                    <span className="material-symbols-rounded" style={{ fontSize: 17 }}>
+                      notifications
+                    </span>
+                    Enable Notifications
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              {activeReminders.length === 0 ? (
+                <div
+                  className="m3-surface-inset"
+                  style={{ fontSize: 13, color: 'var(--md-sys-color-outline)', textAlign: 'center' }}
+                >
+                  No reminders scheduled yet.
+                </div>
+              ) : (
+                activeReminders.map((rem) => (
+                  <div
+                    key={rem.id}
+                    className="m3-surface-inset"
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      flexWrap: 'wrap',
+                      gap: 12,
+                      padding: '10px 14px',
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                      <input
+                        type="time"
+                        value={rem.time}
+                        onChange={(e) =>
+                          void onSaveReminder({
+                            ...rem,
+                            time: e.target.value || rem.time,
+                            updated_at: Date.now(),
+                            is_synced: false,
+                          })
+                        }
+                        className="m3-input"
+                        style={{ width: 'auto', padding: '5px 8px', fontWeight: 700 }}
+                      />
+                      <div>
+                        <div style={{ fontSize: 14, fontWeight: 600 }}>{rem.body || rem.title}</div>
+                        <div style={{ fontSize: 11.5, color: 'var(--md-sys-color-outline)' }}>
+                          Daily at {rem.time}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                      <button
+                        type="button"
+                        className={`tag-chip ${rem.is_enabled ? 'selected' : ''}`}
+                        style={{ fontSize: 12, padding: '4px 10px' }}
+                        onClick={() =>
+                          void onSaveReminder({
+                            ...rem,
+                            is_enabled: !rem.is_enabled,
+                            updated_at: Date.now(),
+                            is_synced: false,
+                          })
+                        }
+                      >
+                        {rem.is_enabled ? 'Enabled' : 'Disabled'}
+                      </button>
+                      <button
+                        type="button"
+                        className="m3-icon-btn"
+                        onClick={() => void onDeleteReminder(rem.id)}
+                        style={{ color: 'var(--md-sys-color-error)' }}
+                        title="Delete reminder"
+                      >
+                        <span className="material-symbols-rounded" style={{ fontSize: 18 }}>
+                          delete
+                        </span>
+                      </button>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+
+            {isAddingReminder ? (
+              <div
+                className="m3-surface-inset"
+                style={{ marginTop: 12, display: 'flex', flexDirection: 'column', gap: 10 }}
+              >
+                <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
+                  <input
+                    type="time"
+                    value={newReminderTime}
+                    onChange={(e) => setNewReminderTime(e.target.value)}
+                    className="m3-input"
+                    style={{ width: 130, fontWeight: 700 }}
+                  />
+                  <input
+                    type="text"
+                    value={newReminderMessage}
+                    onChange={(e) => setNewReminderMessage(e.target.value)}
+                    placeholder="Reminder message..."
+                    className="m3-input"
+                    style={{ flex: 1, minWidth: 200 }}
+                  />
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+                  <button
+                    type="button"
+                    className="m3-btn-outlined"
+                    onClick={() => setIsAddingReminder(false)}
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    className="m3-btn-filled"
+                    onClick={() => void handleCreateReminder()}
+                  >
+                    Save Reminder
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div style={{ marginTop: 12 }}>
+                <button
+                  type="button"
+                  className="m3-btn-tonal"
+                  onClick={() => setIsAddingReminder(true)}
+                >
+                  <span className="material-symbols-rounded" style={{ fontSize: 17 }}>
+                    add_alarm
+                  </span>
+                  Add Reminder
+                </button>
+              </div>
+            )}
+          </div>
+        </>
+      )}
+
+      {/* TAB 2: TRACKING (Categories, Tags, Habits) */}
+      {activeSubTab === 'tracking' && (
+        <div className="m3-card">
+          <div className="m3-section-header">
+            <div>
+              <h3 className="m3-section-title">
+                <span className="material-symbols-rounded" style={{ color: 'var(--md-sys-color-primary)', fontSize: 20 }}>
+                  sell
+                </span>
+                Tracking Categories &amp; Habits
+              </h3>
+              <p className="m3-section-subtitle">
+                Manage tag groups, counter habits, and duration trackers synced to your journal.
+              </p>
+            </div>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className="m3-btn-outlined"
+                onClick={() => void handleRunDeduplication()}
+                disabled={isDeduplicating}
+                title="Scan and merge duplicate categories, tags, and entries"
+              >
+                <span className="material-symbols-rounded" style={{ fontSize: 17 }}>
+                  auto_fix_high
+                </span>
+                {isDeduplicating ? 'Deduplicating...' : 'Auto-Deduplicate'}
+              </button>
+              <button
+                type="button"
+                className="m3-btn-filled"
+                onClick={() => setShowCategoryCreator((v) => !v)}
+              >
+                <span className="material-symbols-rounded" style={{ fontSize: 17 }}>
+                  {showCategoryCreator ? 'close' : 'add'}
+                </span>
+                {showCategoryCreator ? 'Close' : 'Add Category'}
+              </button>
+            </div>
+          </div>
+
+          {dedupStatus && (
+            <div className="m3-banner m3-banner-success" style={{ marginBottom: 14 }}>
+              <span className="material-symbols-rounded" style={{ fontSize: 17 }}>
+                check_circle
+              </span>
+              <span>{dedupStatus}</span>
+            </div>
+          )}
+
+          {/* Collapsible Add Category Drawer */}
+          {showCategoryCreator && (
+            <div
+              className="m3-surface-inset"
               style={{
-                width: '100%',
-                margin: '8px 0 0 0',
-                fontSize: 13,
-                fontWeight: 600,
-                color: backupStatus.startsWith('Error')
-                  ? 'var(--md-sys-color-error)'
-                  : 'var(--md-sys-color-primary)',
+                marginBottom: 16,
+                display: 'flex',
+                flexWrap: 'wrap',
+                gap: 10,
+                alignItems: 'center',
               }}
             >
-              {backupStatus}
-            </p>
+              <input
+                type="text"
+                value={newCatName}
+                onChange={(e) => setNewCatName(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && newCatName.trim()) {
+                    e.preventDefault();
+                    void handleAddCategory();
+                  }
+                }}
+                placeholder="New category or habit name..."
+                className="m3-input"
+                style={{ flex: '1 1 200px' }}
+              />
+              <select
+                value={newCatType}
+                onChange={(e) =>
+                  setNewCatType(e.target.value as 'tag' | 'counter' | 'duration')
+                }
+                className="m3-select"
+                style={{ width: 200 }}
+              >
+                <option value="tag">Tag Group</option>
+                <option value="counter">Counter Habit (+ / -)</option>
+                <option value="duration">Duration Habit (H &amp; M)</option>
+              </select>
+              {newCatType === 'counter' && (
+                <input
+                  type="text"
+                  value={newCatUnit}
+                  onChange={(e) => setNewCatUnit(e.target.value)}
+                  placeholder="Unit (e.g. glasses, km)"
+                  className="m3-input"
+                  style={{ width: 160 }}
+                />
+              )}
+              <button
+                type="button"
+                className="m3-btn-tonal"
+                onClick={() => void handleAddCategory()}
+                disabled={!newCatName.trim()}
+              >
+                Create
+              </button>
+            </div>
           )}
-        </div>
-      </div>
 
-      {/* Application Version & Server Compatibility Footer */}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            {categories.length === 0 ? (
+              <div
+                className="m3-surface-inset"
+                style={{ fontSize: 13, color: 'var(--md-sys-color-outline)', textAlign: 'center' }}
+              >
+                No categories configured yet. Click &quot;Add Category&quot; to create one.
+              </div>
+            ) : (
+              categories.map((cat, idx) => {
+                const catTags = tags.filter(
+                  (t) =>
+                    !t.is_deleted &&
+                    (t.category_id === cat.id ||
+                      t.category_id?.toLowerCase() === cat.name.toLowerCase() ||
+                      t.category_id?.toLowerCase() === cat.id.toLowerCase()),
+                );
+                const seenTagNames = new Set<string>();
+                const distinctCatTags = catTags.filter((t) => {
+                  const key = (t.name || '').trim().toLowerCase();
+                  if (!key || seenTagNames.has(key)) return false;
+                  seenTagNames.add(key);
+                  return true;
+                });
+
+                const isEditing = editingCatId === cat.id;
+                const isAddingTag = addingTagCatId === cat.id;
+                const isTagCategory =
+                  cat.type === 'tag' || cat.type === 'sport' || cat.type === 'nested';
+                const isExpanded = Boolean(expandedTagCats[cat.id]);
+                const hasOverflow = distinctCatTags.length > TAG_PREVIEW_LIMIT;
+                const visibleTags =
+                  hasOverflow && !isExpanded
+                    ? distinctCatTags.slice(0, TAG_PREVIEW_LIMIT)
+                    : distinctCatTags;
+
+                return (
+                  <div
+                    key={cat.id}
+                    className="m3-surface-inset"
+                    style={{ display: 'flex', flexDirection: 'column', gap: 10 }}
+                  >
+                    <div
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        flexWrap: 'wrap',
+                        gap: 8,
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                        <span
+                          className="material-symbols-rounded"
+                          style={{ color: 'var(--md-sys-color-primary)', fontSize: 20 }}
+                        >
+                          {cat.type === 'counter'
+                            ? 'water_drop'
+                            : cat.type === 'duration'
+                              ? 'timer'
+                              : 'sell'}
+                        </span>
+                        <div>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                            <span style={{ fontWeight: 700, fontSize: 14.5 }}>{cat.name}</span>
+                            <span
+                              style={{
+                                padding: '2px 7px',
+                                borderRadius: 6,
+                                background: 'var(--md-sys-color-surface-container)',
+                                color: 'var(--md-sys-color-on-surface-variant)',
+                                fontSize: 11,
+                                fontWeight: 600,
+                              }}
+                            >
+                              {cat.type === 'counter'
+                                ? 'Counter'
+                                : cat.type === 'duration'
+                                  ? 'Duration'
+                                  : `${distinctCatTags.length} tags`}
+                            </span>
+                            {cat.type === 'counter' && cat.unit && (
+                              <span
+                                style={{
+                                  padding: '2px 7px',
+                                  borderRadius: 6,
+                                  background: 'rgba(186, 195, 255, 0.14)',
+                                  color: 'var(--md-sys-color-primary)',
+                                  fontSize: 11,
+                                  fontWeight: 700,
+                                }}
+                              >
+                                Unit: {cat.unit}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                        <button
+                          type="button"
+                          className="m3-icon-btn"
+                          disabled={idx === 0}
+                          onClick={() => void handleMoveCategory(idx, 'up')}
+                          title="Move Up"
+                        >
+                          <span className="material-symbols-rounded" style={{ fontSize: 18 }}>
+                            arrow_upward
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          className="m3-icon-btn"
+                          disabled={idx === categories.length - 1}
+                          onClick={() => void handleMoveCategory(idx, 'down')}
+                          title="Move Down"
+                        >
+                          <span className="material-symbols-rounded" style={{ fontSize: 18 }}>
+                            arrow_downward
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          className="m3-icon-btn"
+                          onClick={() =>
+                            isEditing ? setEditingCatId(null) : handleStartEditCat(cat)
+                          }
+                          title="Edit Category"
+                        >
+                          <span className="material-symbols-rounded" style={{ fontSize: 18 }}>
+                            {isEditing ? 'close' : 'edit'}
+                          </span>
+                        </button>
+                        {isTagCategory && (
+                          <button
+                            type="button"
+                            className="m3-icon-btn-tonal"
+                            onClick={() => setAddingTagCatId(isAddingTag ? null : cat.id)}
+                            title="Add Tag"
+                          >
+                            <span className="material-symbols-rounded" style={{ fontSize: 18 }}>
+                              {isAddingTag ? 'close' : 'add'}
+                            </span>
+                          </button>
+                        )}
+                        {!cat.is_default && (
+                          <button
+                            type="button"
+                            className="m3-icon-btn"
+                            onClick={() => void onDeleteCategory(cat.id)}
+                            style={{ color: 'var(--md-sys-color-error)' }}
+                            title="Delete Category"
+                          >
+                            <span className="material-symbols-rounded" style={{ fontSize: 18 }}>
+                              delete
+                            </span>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    {isEditing && (
+                      <div
+                        style={{
+                          display: 'flex',
+                          flexWrap: 'wrap',
+                          gap: 8,
+                          padding: 10,
+                          borderRadius: 10,
+                          background: 'var(--md-sys-color-surface-container)',
+                          alignItems: 'center',
+                        }}
+                      >
+                        <input
+                          type="text"
+                          value={editingName}
+                          onChange={(e) => setEditingName(e.target.value)}
+                          placeholder="Category name"
+                          className="m3-input"
+                          style={{ flex: 1, minWidth: 150 }}
+                        />
+                        {cat.type === 'counter' && (
+                          <input
+                            type="text"
+                            value={editingUnit}
+                            onChange={(e) => setEditingUnit(e.target.value)}
+                            placeholder="Unit (e.g. glasses, km)"
+                            className="m3-input"
+                            style={{ width: 170 }}
+                          />
+                        )}
+                        <button
+                          type="button"
+                          className="m3-btn-filled"
+                          onClick={() => void handleSaveCatEdit(cat)}
+                          style={{ padding: '7px 14px', fontSize: 12.5 }}
+                        >
+                          Save
+                        </button>
+                        <button
+                          type="button"
+                          className="m3-btn-outlined"
+                          onClick={() => setEditingCatId(null)}
+                          style={{ padding: '7px 12px', fontSize: 12.5 }}
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    )}
+
+                    {isAddingTag && (
+                      <div
+                        style={{
+                          display: 'flex',
+                          gap: 8,
+                          alignItems: 'center',
+                          padding: 8,
+                          borderRadius: 10,
+                          background: 'var(--md-sys-color-surface-container)',
+                        }}
+                      >
+                        <input
+                          type="text"
+                          value={newTagName}
+                          onChange={(e) => setNewTagName(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              e.preventDefault();
+                              void handleAddTagToCategory(cat);
+                            }
+                          }}
+                          placeholder={`Add tag to ${cat.name}...`}
+                          className="m3-input"
+                          style={{ flex: 1 }}
+                        />
+                        <button
+                          type="button"
+                          className="m3-btn-tonal"
+                          onClick={() => void handleAddTagToCategory(cat)}
+                          style={{ padding: '7px 14px', fontSize: 12.5 }}
+                        >
+                          Add
+                        </button>
+                      </div>
+                    )}
+
+                    {isTagCategory && (
+                      <div>
+                        {distinctCatTags.length > 0 ? (
+                          <div className="chip-group" style={{ gap: 6 }}>
+                            {visibleTags.map((t) => (
+                              <span
+                                key={t.id}
+                                className="tag-chip"
+                                style={{ padding: '4px 10px', fontSize: 12 }}
+                              >
+                                {t.name}
+                                <button
+                                  type="button"
+                                  onClick={() => void onDeleteTag(t.id)}
+                                  style={{
+                                    background: 'none',
+                                    border: 'none',
+                                    color: 'inherit',
+                                    cursor: 'pointer',
+                                    padding: 0,
+                                    display: 'inline-flex',
+                                  }}
+                                  title="Delete Tag"
+                                >
+                                  <span className="material-symbols-rounded" style={{ fontSize: 14 }}>
+                                    close
+                                  </span>
+                                </button>
+                              </span>
+                            ))}
+                            {hasOverflow && (
+                              <button
+                                type="button"
+                                className="m3-chip"
+                                style={{ padding: '4px 10px', fontSize: 12 }}
+                                onClick={() =>
+                                  setExpandedTagCats((prev) => ({
+                                    ...prev,
+                                    [cat.id]: !isExpanded,
+                                  }))
+                                }
+                              >
+                                {isExpanded
+                                  ? 'Show less'
+                                  : `+${distinctCatTags.length - TAG_PREVIEW_LIMIT} more`}
+                              </button>
+                            )}
+                          </div>
+                        ) : (
+                          <span style={{ fontSize: 12, color: 'var(--md-sys-color-outline)' }}>
+                            No tags yet. Click + to add one.
+                          </span>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* TAB 3: WEARABLES (Wear OS Pairing, Session Bridge, Manual Stream Config) */}
+      {activeSubTab === 'wearables' && <WearableSettingsSection />}
+
+      {/* TAB 4: SECURITY & API (E2EE Vault + Personal Access Tokens) */}
+      {activeSubTab === 'security' && (
+        <>
+          {/* End-to-End Encryption Vault */}
+          <div className="m3-card">
+            <div className="m3-section-header">
+              <div>
+                <h3 className="m3-section-title">
+                  <span className="material-symbols-rounded" style={{ color: 'var(--md-sys-color-primary)', fontSize: 20 }}>
+                    enhanced_encryption
+                  </span>
+                  End-to-End Encryption
+                </h3>
+                <p className="m3-section-subtitle">
+                  Encrypt synced journal entries and reminders client-side with AES-256-GCM. Heart-rate telemetry stays unencrypted for wearable streams.
+                </p>
+              </div>
+              <span
+                className="m3-status-pill"
+                style={{
+                  background:
+                    vaultStatus === 'unlocked'
+                      ? 'rgba(102, 187, 106, 0.15)'
+                      : vaultStatus === 'locked'
+                        ? 'rgba(255, 179, 0, 0.16)'
+                        : 'var(--md-sys-color-surface-container)',
+                  color:
+                    vaultStatus === 'unlocked'
+                      ? '#66bb6a'
+                      : vaultStatus === 'locked'
+                        ? '#ffb300'
+                        : 'var(--md-sys-color-outline)',
+                }}
+              >
+                <span className="material-symbols-rounded" style={{ fontSize: 15 }}>
+                  {vaultStatus === 'unlocked' ? 'verified_user' : vaultStatus === 'locked' ? 'lock' : 'lock_open'}
+                </span>
+                {vaultStatus === 'unlocked' ? 'Encrypted & Unlocked' : vaultStatus === 'locked' ? 'Locked' : 'Off'}
+              </span>
+            </div>
+
+            {vaultError && (
+              <div className="m3-banner m3-banner-error" style={{ marginBottom: 12 }}>
+                <span className="material-symbols-rounded" style={{ fontSize: 17 }}>error</span>
+                <span>{vaultError}</span>
+              </div>
+            )}
+            {vaultNotice && (
+              <div className="m3-banner m3-banner-success" style={{ marginBottom: 12 }}>
+                <span className="material-symbols-rounded" style={{ fontSize: 17 }}>check_circle</span>
+                <span>{vaultNotice}</span>
+              </div>
+            )}
+
+            {vaultStatus === 'off' && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                <div className="two-col-grid">
+                  <div>
+                    <label className="m3-field-label">Vault Passphrase</label>
+                    <input
+                      type="password"
+                      placeholder="Minimum 8 characters"
+                      value={vaultPass}
+                      onChange={(e) => setVaultPass(e.target.value)}
+                      className="m3-input"
+                    />
+                  </div>
+                  <div>
+                    <label className="m3-field-label">Confirm Passphrase</label>
+                    <input
+                      type="password"
+                      placeholder="Re-enter passphrase"
+                      value={vaultConfirm}
+                      onChange={(e) => setVaultConfirm(e.target.value)}
+                      className="m3-input"
+                    />
+                  </div>
+                </div>
+                <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+                  <p style={{ fontSize: 12, color: 'var(--md-sys-color-outline)', margin: 0, maxWidth: 620 }}>
+                    A recovery kit downloads immediately after enabling — store it outside this browser.
+                  </p>
+                  <button
+                    type="button"
+                    className="m3-btn-filled"
+                    onClick={() => void handleEnableVault()}
+                    disabled={vaultBusy}
+                  >
+                    <span className="material-symbols-rounded" style={{ fontSize: 17 }}>
+                      lock
+                    </span>
+                    {vaultBusy ? 'Encrypting...' : 'Enable Encryption'}
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {vaultStatus === 'locked' && (
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center' }}>
+                <input
+                  type="password"
+                  placeholder="Enter vault passphrase"
+                  value={vaultPass}
+                  onChange={(e) => setVaultPass(e.target.value)}
+                  className="m3-input"
+                  style={{ maxWidth: 320 }}
+                />
+                <button
+                  type="button"
+                  className="m3-btn-filled"
+                  onClick={() => void handleUnlockVault()}
+                  disabled={vaultBusy}
+                >
+                  <span className="material-symbols-rounded" style={{ fontSize: 17 }}>
+                    lock_open
+                  </span>
+                  Unlock Vault
+                </button>
+                <button
+                  type="button"
+                  className="m3-btn-outlined"
+                  onClick={() => void handleDisableVault()}
+                  disabled={vaultBusy}
+                  title="Disabling requires unlocking first"
+                >
+                  Disable Encryption
+                </button>
+              </div>
+            )}
+
+            {vaultStatus === 'unlocked' && (
+              <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+                <p style={{ fontSize: 12.5, color: 'var(--md-sys-color-on-surface-variant)', margin: 0 }}>
+                  This browser auto-unlocks via its local device key.
+                </p>
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    className="m3-btn-tonal"
+                    onClick={() => void downloadRecoveryKit('Recovery kit re-issued.')}
+                    disabled={vaultBusy}
+                  >
+                    <span className="material-symbols-rounded" style={{ fontSize: 17 }}>
+                      download
+                    </span>
+                    Download Recovery Kit
+                  </button>
+                  <button
+                    type="button"
+                    className="m3-btn-outlined"
+                    onClick={() => void handleDisableVault()}
+                    disabled={vaultBusy}
+                    style={{ color: 'var(--md-sys-color-error)' }}
+                  >
+                    <span className="material-symbols-rounded" style={{ fontSize: 17 }}>
+                      lock_open
+                    </span>
+                    Disable
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Personal Access Tokens (PATs) */}
+          <div className="m3-card">
+            <div className="m3-section-header">
+              <div>
+                <h3 className="m3-section-title">
+                  <span className="material-symbols-rounded" style={{ color: 'var(--md-sys-color-primary)', fontSize: 20 }}>
+                    key
+                  </span>
+                  Personal Access Tokens
+                </h3>
+                <p className="m3-section-subtitle">
+                  Mint scoped <code>paw_pat_...</code> keys for mobile sync, wearable streams, or automated backups.
+                </p>
+              </div>
+              <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--md-sys-color-on-surface-variant)' }}>
+                {tokens.length} active
+              </span>
+            </div>
+
+            {/* Scopes selector */}
+            <div className="m3-surface-inset" style={{ marginBottom: 14, display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <span style={{ fontSize: 12, fontWeight: 700, color: 'var(--md-sys-color-on-surface)' }}>
+                  Scopes ({selectedScopes.includes('*') ? 'Full access' : `${selectedScopes.length} selected`})
+                </span>
+              </div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                {TOKEN_SCOPE_GROUPS.map((group) => (
+                  <div key={group.group}>
+                    <div
+                      style={{
+                        fontSize: 11,
+                        fontWeight: 700,
+                        textTransform: 'uppercase',
+                        letterSpacing: 0.4,
+                        color: 'var(--md-sys-color-outline)',
+                        marginBottom: 6,
+                      }}
+                    >
+                      {group.group}
+                    </div>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                      {group.scopes.map((scope) => {
+                        const checked = selectedScopes.includes(scope.id);
+                        return (
+                          <label
+                            key={scope.id}
+                            title={scope.desc}
+                            className={`tag-chip ${checked ? 'selected' : ''}`}
+                            style={{ padding: '5px 10px', fontSize: 12 }}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() => handleToggleScope(scope.id)}
+                              style={{ accentColor: 'var(--md-sys-color-primary)', margin: 0 }}
+                            />
+                            <span>{scope.label}</span>
+                            <code style={{ fontSize: 10.5, opacity: 0.7 }}>{scope.id}</code>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {createdRawToken && (
+              <div
+                className="m3-banner m3-banner-success"
+                style={{ flexDirection: 'column', alignItems: 'stretch', marginBottom: 14, gap: 8 }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                  <strong>Copy your new token now (shown once)</strong>
+                  <button
+                    type="button"
+                    className="m3-btn-tonal"
+                    style={{ padding: '4px 10px', fontSize: 12 }}
+                    onClick={() => void handleCopyCreatedToken()}
+                  >
+                    <span className="material-symbols-rounded" style={{ fontSize: 15 }}>
+                      {copiedToken ? 'check' : 'content_copy'}
+                    </span>
+                    {copiedToken ? 'Copied' : 'Copy'}
+                  </button>
+                </div>
+                <div
+                  style={{
+                    fontFamily: 'monospace',
+                    fontSize: 12.5,
+                    padding: '8px 10px',
+                    background: 'rgba(0,0,0,0.28)',
+                    borderRadius: 8,
+                    userSelect: 'all',
+                  }}
+                >
+                  {createdRawToken}
+                </div>
+              </div>
+            )}
+
+            {tokenStatus && (
+              <div className="m3-banner m3-banner-info" style={{ marginBottom: 12 }}>
+                <span className="material-symbols-rounded" style={{ fontSize: 17 }}>info</span>
+                <span>{tokenStatus}</span>
+              </div>
+            )}
+
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center', marginBottom: tokens.length > 0 ? 16 : 0 }}>
+              <input
+                type="text"
+                value={tokenName}
+                onChange={(e) => setTokenName(e.target.value)}
+                placeholder="Token label (e.g. Phone, Watch, NAS Backup)"
+                className="m3-input"
+                style={{ flex: '1 1 220px' }}
+              />
+              <select
+                value={tokenExpiryPreset}
+                onChange={(e) => setTokenExpiryPreset(e.target.value)}
+                className="m3-select"
+                style={{ width: 150 }}
+                aria-label="Token expiry"
+              >
+                <option value="7">7 days</option>
+                <option value="30">30 days</option>
+                <option value="90">90 days</option>
+                <option value="365">1 year</option>
+                <option value="custom">Custom...</option>
+                <option value="none">No expiry</option>
+              </select>
+              {tokenExpiryPreset === 'custom' && (
+                <input
+                  type="number"
+                  min={1}
+                  max={3650}
+                  value={tokenCustomDays}
+                  onChange={(e) =>
+                    setTokenCustomDays(Math.max(1, parseInt(e.target.value, 10) || 1))
+                  }
+                  className="m3-input"
+                  style={{ width: 78 }}
+                />
+              )}
+              <button
+                type="button"
+                className="m3-btn-filled"
+                onClick={() => void handleCreateToken()}
+                disabled={!tokenName.trim()}
+              >
+                <span className="material-symbols-rounded" style={{ fontSize: 17 }}>
+                  key
+                </span>
+                Generate
+              </button>
+            </div>
+
+            {tokens.length > 0 && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                {tokens.map((tok) => {
+                  const now = Date.now();
+                  const hasExpiry = tok.expires_at !== null && tok.expires_at !== undefined;
+                  const isExpired = hasExpiry && (tok.expires_at as number) <= now;
+                  const daysLeft = hasExpiry
+                    ? Math.ceil(((tok.expires_at as number) - now) / (86400 * 1000))
+                    : null;
+                  const expiryDateStr = hasExpiry
+                    ? new Date(tok.expires_at as number).toLocaleDateString()
+                    : null;
+
+                  return (
+                    <div
+                      key={tok.id}
+                      className="m3-surface-inset"
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: 12,
+                        padding: '10px 14px',
+                        opacity: isExpired ? 0.72 : 1,
+                      }}
+                    >
+                      <div style={{ minWidth: 0 }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                          <span style={{ fontWeight: 700, fontSize: 14 }}>{tok.name}</span>
+                          <code style={{ fontSize: 11.5, color: 'var(--md-sys-color-outline)' }}>
+                            {tok.token_prefix}...
+                          </code>
+                          <span
+                            style={{
+                              padding: '1px 8px',
+                              borderRadius: 999,
+                              fontSize: 10.5,
+                              fontWeight: 600,
+                              border: '1px solid var(--md-sys-color-outline-variant)',
+                              color: isExpired
+                                ? 'var(--md-sys-color-error)'
+                                : daysLeft !== null && daysLeft <= 7
+                                  ? '#FB8C00'
+                                  : 'var(--md-sys-color-outline)',
+                            }}
+                          >
+                            {hasExpiry
+                              ? isExpired
+                                ? `Expired (${expiryDateStr})`
+                                : `${daysLeft}d left (${expiryDateStr})`
+                              : 'No expiry'}
+                          </span>
+                        </div>
+                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginTop: 6 }}>
+                          {(tok.scopes && tok.scopes.length > 0 ? tok.scopes : ['*']).map((s) => (
+                            <span
+                              key={s}
+                              style={{
+                                padding: '1px 7px',
+                                borderRadius: 6,
+                                background:
+                                  s === '*'
+                                    ? 'rgba(239, 83, 80, 0.14)'
+                                    : 'var(--md-sys-color-surface-container)',
+                                color:
+                                  s === '*'
+                                    ? 'var(--md-sys-color-error)'
+                                    : 'var(--md-sys-color-on-surface-variant)',
+                                fontSize: 10.5,
+                                fontFamily: 'monospace',
+                                fontWeight: 600,
+                              }}
+                            >
+                              {s === '*' ? 'FULL ACCESS' : s}
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
+                        <button
+                          type="button"
+                          className="m3-icon-btn"
+                          onClick={() => void handleRefreshToken(tok.id)}
+                          disabled={refreshingTokenId === tok.id || deletingTokenId === tok.id}
+                          style={{ color: 'var(--md-sys-color-primary)' }}
+                          title="Rotate token secret & extend expiry"
+                        >
+                          <span className="material-symbols-rounded" style={{ fontSize: 18 }}>
+                            {refreshingTokenId === tok.id ? 'hourglass_top' : 'sync'}
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          className="m3-icon-btn"
+                          onClick={() => void handleRevokeToken(tok.id)}
+                          disabled={deletingTokenId === tok.id || refreshingTokenId === tok.id}
+                          style={{ color: 'var(--md-sys-color-error)' }}
+                          title="Revoke token"
+                        >
+                          <span className="material-symbols-rounded" style={{ fontSize: 18 }}>
+                            {deletingTokenId === tok.id ? 'hourglass_top' : 'delete'}
+                          </span>
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </>
+      )}
+
+      {/* TAB 5: DATA (Backup & Restore) */}
+      {activeSubTab === 'data' && (
+        <div className="two-col-grid">
+          <div className="m3-card" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+            <div>
+              <h3 className="m3-section-title">
+                <span className="material-symbols-rounded" style={{ color: 'var(--md-sys-color-primary)', fontSize: 20 }}>
+                  download
+                </span>
+                Export Backup
+              </h3>
+              <p className="m3-section-subtitle">
+                Download all entries, tags, categories, custom palettes, reminders, and settings as a portable JSON snapshot compatible with the mobile app.
+              </p>
+            </div>
+            <div>
+              <button
+                type="button"
+                className="m3-btn-filled"
+                onClick={() => void handleExportBackup()}
+              >
+                <span className="material-symbols-rounded" style={{ fontSize: 18 }}>
+                  download
+                </span>
+                Export JSON Backup
+              </button>
+            </div>
+          </div>
+
+          <div className="m3-card" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+            <div>
+              <h3 className="m3-section-title">
+                <span className="material-symbols-rounded" style={{ color: 'var(--md-sys-color-primary)', fontSize: 20 }}>
+                  upload_file
+                </span>
+                Import Backup
+              </h3>
+              <p className="m3-section-subtitle">
+                Restore from a v2 Pawsitive JSON snapshot or legacy mobile export. Duplicate tags and categories are merged automatically.
+              </p>
+            </div>
+            <div>
+              <label className="m3-btn-tonal" style={{ cursor: 'pointer', display: 'inline-flex' }}>
+                <span className="material-symbols-rounded" style={{ fontSize: 18 }}>
+                  upload_file
+                </span>
+                Choose Backup File (.json)
+                <input
+                  type="file"
+                  accept="application/json"
+                  style={{ display: 'none' }}
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    if (file) void handleImportBackup(file);
+                  }}
+                />
+              </label>
+            </div>
+            {backupStatus && (
+              <div className={`m3-banner ${backupStatus.startsWith('Error') ? 'm3-banner-error' : 'm3-banner-success'}`}>
+                <span className="material-symbols-rounded" style={{ fontSize: 17 }}>
+                  {backupStatus.startsWith('Error') ? 'error' : 'check_circle'}
+                </span>
+                <span>{backupStatus}</span>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Persistent Application Version & Server Compatibility Footer */}
       <div
         style={{
-          marginTop: 8,
-          marginBottom: 24,
+          marginTop: 4,
+          marginBottom: 20,
           display: 'flex',
-          flexDirection: 'column',
+          flexWrap: 'wrap',
           alignItems: 'center',
-          justifyContent: 'center',
-          gap: 8,
-          padding: '16px 12px',
-          borderRadius: 16,
-          background: 'rgba(255, 255, 255, 0.02)',
-          border: '1px solid rgba(255, 255, 255, 0.05)',
+          justifyContent: 'space-between',
+          gap: 10,
+          padding: '12px 16px',
+          borderRadius: 14,
+          background: 'var(--md-sys-color-surface-container-low)',
+          border: 'var(--card-border)',
         }}
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <span
-            style={{
-              fontWeight: 700,
-              fontSize: 13,
-              letterSpacing: '0.02em',
-              color: 'var(--md-sys-color-on-surface)',
-            }}
-          >
+          <span style={{ fontWeight: 700, fontSize: 13, color: 'var(--md-sys-color-on-surface)' }}>
             Pawsitive Web v1.2.0
           </span>
-          <span
-            style={{
-              display: 'inline-block',
-              width: 4,
-              height: 4,
-              borderRadius: '50%',
-              background: 'var(--md-sys-color-outline)',
-              opacity: 0.5,
-            }}
-          />
-          <span
-            style={{
-              fontSize: 12,
-              color: 'var(--md-sys-color-on-surface-variant)',
-            }}
-          >
-            Protocol v1
-          </span>
+          <span style={{ fontSize: 12, color: 'var(--md-sys-color-outline)' }}>· Protocol v1</span>
         </div>
 
         {serverCompat && (
           <div
+            className="m3-status-pill"
             style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: 6,
-              padding: '4px 10px',
-              borderRadius: 999,
-              fontSize: 11.5,
-              fontWeight: 600,
               background:
                 serverCompat.status === 'match'
                   ? 'rgba(102, 187, 106, 0.14)'
@@ -2312,7 +2082,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     ? 'rgba(251, 140, 0, 0.14)'
                     : serverCompat.status === 'incompatible'
                       ? 'rgba(239, 83, 80, 0.16)'
-                      : 'rgba(255, 255, 255, 0.06)',
+                      : 'var(--md-sys-color-surface-container)',
               color:
                 serverCompat.status === 'match'
                   ? '#66bb6a'
@@ -2321,15 +2091,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     : serverCompat.status === 'incompatible'
                       ? 'var(--md-sys-color-error)'
                       : 'var(--md-sys-color-outline)',
-              border: `1px solid ${
-                serverCompat.status === 'match'
-                  ? 'rgba(102, 187, 106, 0.3)'
-                  : serverCompat.status === 'compatible'
-                    ? 'rgba(251, 140, 0, 0.3)'
-                    : serverCompat.status === 'incompatible'
-                      ? 'rgba(239, 83, 80, 0.3)'
-                      : 'rgba(255, 255, 255, 0.1)'
-              }`,
             }}
             title={serverCompat.details}
           >
@@ -2349,13 +2110,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       ? 'Matched'
                       : serverCompat.status === 'compatible'
                         ? 'Compatible'
-                        : 'Mismatched'
+                        : 'Update Required'
                   })`
-                : 'Server Unreachable (Offline Mode)'}
+                : 'Offline / Standalone'}
             </span>
             <button
               type="button"
-              onClick={checkCompat}
+              onClick={() => void checkCompat()}
               disabled={isCheckingCompat}
               style={{
                 background: 'transparent',
@@ -2365,16 +2126,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 padding: 0,
                 display: 'inline-flex',
                 alignItems: 'center',
-                marginLeft: 4,
+                marginLeft: 2,
               }}
               title="Refresh compatibility status"
             >
-              <span
-                className="material-symbols-rounded"
-                style={{
-                  fontSize: 13,
-                }}
-              >
+              <span className="material-symbols-rounded" style={{ fontSize: 14 }}>
                 refresh
               </span>
             </button>

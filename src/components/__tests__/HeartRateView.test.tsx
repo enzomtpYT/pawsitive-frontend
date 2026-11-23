@@ -1,5 +1,5 @@
 import React from 'react';
-import { render } from '@testing-library/react';
+import { fireEvent, render } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import {
   HeartRateView,
@@ -12,6 +12,7 @@ import {
   WidgetConfiguration,
   WidgetAlignment,
 } from '../HeartRateView';
+import { WearableSettingsSection } from '../WearableSettingsSection';
 
 describe('HeartRateView & Telemetry GATT / Widget Helpers', () => {
   it('parses 8-bit and 16-bit Bluetooth LE GATT Heart Rate Measurement frames (0x2A37)', () => {
@@ -100,15 +101,32 @@ describe('HeartRateView & Telemetry GATT / Widget Helpers', () => {
     expect(iconContainer.textContent).toContain('bolt');
   });
 
-  it('renders HeartRateView with BLE, statistics, presets, and live preview sections', () => {
-    const { container } = render(<HeartRateView />);
+  it('renders HeartRateView Live Monitor and switches to OBS Overlays studio tab', () => {
+    const { container, getByRole } = render(<HeartRateView />);
     expect(container.textContent).toContain('Heart Rate & Wearable Telemetry');
     expect(container.textContent).toContain('Pair BLE Monitor');
     expect(container.textContent).toContain('Telemetry Window Statistics');
+    expect(container.textContent).not.toContain('Live Overlay Preview');
+
+    fireEvent.click(getByRole('tab', { name: /OBS Overlays/i }));
+
     expect(container.textContent).toContain('Broadcast Widgets & OBS Overlays');
     expect(container.textContent).toContain('Live Overlay Preview');
     expect(container.textContent).toContain('Show Battery % (e.g. 90%)');
-    expect(container.textContent).toContain('External Session ID Bridge (Downstream)');
+    expect(container.textContent).toContain('Classic Red');
+    expect(container.textContent).toContain('Neon Cyan');
+  });
+
+  it('renders WearableSettingsSection with Watch Pairing, Session Bridge, and collapsible Manual Stream Config', () => {
+    const { container, getByRole } = render(<WearableSettingsSection />);
+    expect(container.textContent).toContain('Pair Wear OS Watch');
+    expect(container.textContent).toContain('External Session ID Bridge');
+    expect(container.textContent).toContain('Manual Stream Configuration');
+    expect(container.textContent).not.toContain('WebSocket Stream URL (v1 or v2)');
+
+    fireEvent.click(getByRole('button', { name: /Manual Stream Configuration/i }));
+    expect(container.textContent).toContain('WebSocket Stream URL (v1 or v2)');
+    expect(container.textContent).toContain('Client API Token Override (optional)');
   });
 
   it('renders WidgetOverlayView with transparent background for OBS Browser Source', () => {

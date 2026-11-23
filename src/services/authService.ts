@@ -205,6 +205,12 @@ export const AuthService = {
     if (!res.ok) {
       throw new Error(`Failed to initialize VoidAuth login (${res.status})`);
     }
+    const contentType = res.headers.get('content-type') || '';
+    if (!contentType.includes('application/json')) {
+      throw new Error(
+        `Backend at ${this.getBackendUrl()} did not return JSON. Start the backend server or configure the Backend API Endpoint under Server Settings.`,
+      );
+    }
     const data = (await res.json()) as {
       provider: string;
       authorization_url: string;

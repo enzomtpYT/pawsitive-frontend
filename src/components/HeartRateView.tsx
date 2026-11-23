@@ -107,6 +107,82 @@ interface WebBluetoothDevice {
   addEventListener(type: string, listener: () => void): void;
 }
 
+type TelemetrySubTab = 'monitor' | 'overlays';
+
+const OVERLAY_PRESETS: {
+  id: string;
+  label: string;
+  swatch: string;
+  color: string;
+  icon: WidgetIconType;
+  emoji?: string;
+  beat: WidgetBeatAnimation;
+  numAnim: WidgetNumberAnimation;
+  showLabel: boolean;
+  css: string;
+}[] = [
+  {
+    id: 'classic',
+    label: 'Classic Red',
+    swatch: '#FF5252',
+    color: '#FF5252',
+    icon: 'heart',
+    beat: 'heartbeat',
+    numAnim: 'pop',
+    showLabel: true,
+    css: '',
+  },
+  {
+    id: 'neon',
+    label: 'Neon Cyan',
+    swatch: '#00E5FF',
+    color: '#00E5FF',
+    icon: 'bolt',
+    beat: 'glow',
+    numAnim: 'fade',
+    showLabel: true,
+    css: 'text-shadow: 0 0 10px #00E5FF, 0 0 20px #00E5FF;',
+  },
+  {
+    id: 'high-contrast',
+    label: 'High Contrast',
+    swatch: '#FFE600',
+    color: '#FFE600',
+    icon: 'flame',
+    beat: 'bounce',
+    numAnim: 'slide',
+    showLabel: true,
+    css: 'letter-spacing: 2px; font-weight: 900;',
+  },
+  {
+    id: 'mono',
+    label: 'Minimal Mono',
+    swatch: '#FFFFFF',
+    color: '#FFFFFF',
+    icon: 'vital_signs',
+    beat: 'smooth',
+    numAnim: 'fade',
+    showLabel: false,
+    css: 'letter-spacing: -1px;',
+  },
+  {
+    id: 'rose',
+    label: 'Soft Rose',
+    swatch: '#FF80AB',
+    color: '#FF80AB',
+    icon: 'paw',
+    beat: 'heartbeat',
+    numAnim: 'pop',
+    showLabel: true,
+    css: '',
+  },
+];
+
+function getDefaultWsUrl(): string {
+  const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+  return `${proto}//${window.location.host}/api/v2/data/real_time?types=heart_rate,battery_level,ingestion_pause`;
+}
+
 /**
  * Parses a standard Bluetooth LE GATT Heart Rate Measurement (0x2A37) payload.
  * Bit 0 of flags (byte 0) indicates whether BPM is uint8 (0) or uint16 LE (1).
@@ -136,9 +212,9 @@ export function resolveWidgetColor(
   }
   if (config.use_range_colors === true) {
     for (const r of config.range_colors || []) {
-    if (bpm >= r.min_bpm && bpm <= r.max_bpm && r.color) {
-      return r.color;
-    }
+      if (bpm >= r.min_bpm && bpm <= r.max_bpm && r.color) {
+        return r.color;
+      }
     }
   }
   return config.text_color || '#FFFFFF';
@@ -188,9 +264,6 @@ export function resolveNumberAnimation(
   }
 }
 
-/**
- * Injects CSS keyframe rules for all selectable beat & number animations.
- */
 function getAnimationKeyframes(customCss: string | null = ''): string {
   return `
     @keyframes telemetryBeatSmooth {
@@ -397,27 +470,27 @@ export const WidgetOverlayView: React.FC<{ widgetId: string }> = ({ widgetId }) 
               typeof msg.heartRate?.bpm === 'number'
                 ? msg.heartRate.bpm
                 : typeof msg.data?.heart_rate === 'number'
-                ? msg.data.heart_rate
-                : typeof msg.bpm === 'number'
-                ? msg.bpm
-                : typeof msg.heart_rate === 'number'
-                ? msg.heart_rate
-                : null;
+                  ? msg.data.heart_rate
+                  : typeof msg.bpm === 'number'
+                    ? msg.bpm
+                    : typeof msg.heart_rate === 'number'
+                      ? msg.heart_rate
+                      : null;
 
             const bat =
               typeof msg.batteryLevel?.percent === 'number'
                 ? msg.batteryLevel.percent
                 : typeof msg.data?.battery_level?.percent === 'number'
-                ? msg.data.battery_level.percent
-                : typeof msg.data?.percent === 'number'
-                ? msg.data.percent
-                : typeof msg.data?.battery === 'number'
-                ? msg.data.battery
-                : typeof msg.percent === 'number'
-                ? msg.percent
-                : typeof msg.battery === 'number'
-                ? msg.battery
-                : null;
+                  ? msg.data.battery_level.percent
+                  : typeof msg.data?.percent === 'number'
+                    ? msg.data.percent
+                    : typeof msg.data?.battery === 'number'
+                      ? msg.data.battery
+                      : typeof msg.percent === 'number'
+                        ? msg.percent
+                        : typeof msg.battery === 'number'
+                          ? msg.battery
+                          : null;
 
             const isPauseMsg =
               msg.type === 'ingestion_pause' || msg.ingestionPause !== undefined;
@@ -508,7 +581,7 @@ export const WidgetOverlayView: React.FC<{ widgetId: string }> = ({ widgetId }) 
     'top-right': { justifyContent: 'flex-end', alignItems: 'flex-start' },
     'bottom-left': { justifyContent: 'flex-start', alignItems: 'flex-end' },
     'bottom-right': { justifyContent: 'flex-end', alignItems: 'flex-end' },
-    'center': { justifyContent: 'center', alignItems: 'center' },
+    center: { justifyContent: 'center', alignItems: 'center' },
   };
 
   const baseSize = cfg.font_size > 0 ? cfg.font_size : 80;
@@ -535,18 +608,20 @@ export const WidgetOverlayView: React.FC<{ widgetId: string }> = ({ widgetId }) 
     >
       <div
         className="telemetry-widget-overlay"
-        style={{
-          display: 'inline-flex',
-          alignItems: 'center',
-          gap: '0.25em',
-          padding: '0.2em 0.35em',
-          ['--widget-font-size' as string]: computedFontSize,
-          fontSize: 'var(--widget-font-size, 80px)',
-          background: cfg.background_color || 'transparent',
-          fontFamily: cfg.font_family || 'Inter, system-ui, sans-serif',
-          color: activeColor,
-          userSelect: 'none',
-        } as React.CSSProperties}
+        style={
+          {
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: '0.25em',
+            padding: '0.2em 0.35em',
+            ['--widget-font-size' as string]: computedFontSize,
+            fontSize: 'var(--widget-font-size, 80px)',
+            background: cfg.background_color || 'transparent',
+            fontFamily: cfg.font_family || 'Inter, system-ui, sans-serif',
+            color: activeColor,
+            userSelect: 'none',
+          } as React.CSSProperties
+        }
       >
         <style>{getAnimationKeyframes(cfg.custom_css)}</style>
         {cfg.show_heart_animation && (
@@ -608,12 +683,12 @@ export const WidgetOverlayView: React.FC<{ widgetId: string }> = ({ widgetId }) 
 };
 
 export const HeartRateView: React.FC = () => {
-  const [wsUrl, setWsUrl] = useState<string>(() => {
-    const saved = localStorage.getItem('hp_hr_ws_url');
-    if (saved) return saved;
-    const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    return `${proto}//${window.location.host}/api/v2/data/real_time?types=heart_rate,battery_level,ingestion_pause`;
-  });
+  const [activeSubTab, setActiveSubTab] = useState<TelemetrySubTab>('monitor');
+
+  // Stream endpoint & token (managed in Settings -> Wearables, synced via storage/event)
+  const [wsUrl, setWsUrl] = useState<string>(
+    () => localStorage.getItem('hp_hr_ws_url') || getDefaultWsUrl(),
+  );
   const [apiToken, setApiToken] = useState<string>(
     () =>
       sessionStorage.getItem('hp_hr_token') ||
@@ -621,12 +696,27 @@ export const HeartRateView: React.FC = () => {
       AuthService.getAccessToken() ||
       '',
   );
+
+  useEffect(() => {
+    const syncStoredConfig = () => {
+      setWsUrl(localStorage.getItem('hp_hr_ws_url') || getDefaultWsUrl());
+      setApiToken(
+        sessionStorage.getItem('hp_hr_token') ||
+          localStorage.getItem('hp_hr_token') ||
+          AuthService.getAccessToken() ||
+          '',
+      );
+    };
+    window.addEventListener('pawsitive:hr-config-changed', syncStoredConfig);
+    return () => window.removeEventListener('pawsitive:hr-config-changed', syncStoredConfig);
+  }, []);
+
   const [connected, setConnected] = useState(false);
   const [samples, setSamples] = useState<HeartRateSample[]>([]);
   const [batteryPercent, setBatteryPercent] = useState<number | null>(null);
   const [ingestionPaused, setIngestionPaused] = useState<boolean>(false);
   const [statusMessage, setStatusMessage] = useState<string>(
-    'Disconnected — Connect a live WebSocket, pair a Bluetooth LE monitor, or poll HTTP',
+    'Connect Live WS or pair a Bluetooth LE monitor to start viewing telemetry.',
   );
   const wsRef = useRef<WebSocket | null>(null);
 
@@ -639,7 +729,7 @@ export const HeartRateView: React.FC = () => {
   const [statsRange, setStatsRange] = useState<'24h' | '7d' | '30d'>('24h');
   const [serverStats, setServerStats] = useState<TelemetryStatistics | null>(null);
 
-  // Broadcast Widgets & OBS Overlays Customization State
+  // Broadcast Widgets & OBS Overlays Studio State
   const [widgets, setWidgets] = useState<TelemetryWidget[]>([]);
   const [createdOverlay, setCreatedOverlay] = useState<{ id: string; name: string; url: string } | null>(null);
   const [newWidgetName, setNewWidgetName] = useState<string>('Stream Heart Rate Overlay');
@@ -656,20 +746,8 @@ export const HeartRateView: React.FC = () => {
   const [newWidgetShowBattery, setNewWidgetShowBattery] = useState<boolean>(false);
   const [newWidgetUseRangeColors, setNewWidgetUseRangeColors] = useState<boolean>(false);
   const [newWidgetCss, setNewWidgetCss] = useState<string>('');
+  const [showCustomCss, setShowCustomCss] = useState<boolean>(false);
   const [widgetNotice, setWidgetNotice] = useState<string | null>(null);
-  const [watchPairCode, setWatchPairCode] = useState<string>('');
-  const [watchPairNotice, setWatchPairNotice] = useState<string | null>(null);
-
-  // Downstream Session Bridge State (Device / Session ID)
-  const [sessionBridgeId, setSessionBridgeId] = useState<string>(
-    () => localStorage.getItem('hp_session_bridge_id') || '',
-  );
-  const [sessionBridgeMode, setSessionBridgeMode] = useState<'server' | 'browser'>('server');
-  const [sessionBridgeActive, setSessionBridgeActive] = useState<boolean>(false);
-  const [sessionBridgeStatus, setSessionBridgeStatus] = useState<string>('disconnected');
-  const [sessionBridgeNotice, setSessionBridgeNotice] = useState<string | null>(null);
-  const browserBridgeWsRef = useRef<WebSocket | null>(null);
-  const browserBridgeTimerRef = useRef<number | null>(null);
 
   // In-editor live preview simulator state
   const [previewBpm, setPreviewBpm] = useState<number>(84);
@@ -680,15 +758,7 @@ export const HeartRateView: React.FC = () => {
     setPreviewAnimKey((k) => k + 1);
   };
 
-  const applyThemePreset = (preset: {
-    color: string;
-    icon: WidgetIconType;
-    emoji?: string;
-    beat: WidgetBeatAnimation;
-    numAnim: WidgetNumberAnimation;
-    showLabel: boolean;
-    css: string;
-  }) => {
+  const applyThemePreset = (preset: (typeof OVERLAY_PRESETS)[number]) => {
     setNewWidgetTextColor(preset.color);
     setNewWidgetIconType(preset.icon);
     if (preset.emoji) setNewWidgetCustomEmoji(preset.emoji);
@@ -697,6 +767,7 @@ export const HeartRateView: React.FC = () => {
     setNewWidgetShowLabel(preset.showLabel);
     setNewWidgetUseRangeColors(false);
     setNewWidgetCss(preset.css);
+    if (preset.css) setShowCustomCss(true);
     setPreviewAnimKey((k) => k + 1);
   };
 
@@ -759,12 +830,6 @@ export const HeartRateView: React.FC = () => {
       if (bleDeviceRef.current?.gatt?.connected) {
         bleDeviceRef.current.gatt.disconnect();
       }
-      if (browserBridgeWsRef.current) {
-        browserBridgeWsRef.current.close();
-      }
-      if (browserBridgeTimerRef.current !== null) {
-        window.clearInterval(browserBridgeTimerRef.current);
-      }
     };
   }, []);
 
@@ -826,7 +891,7 @@ export const HeartRateView: React.FC = () => {
 
       device.addEventListener('gattserverdisconnected', () => {
         setBleConnected(false);
-        setStatusMessage('Bluetooth LE monitor disconnected');
+        setStatusMessage('Bluetooth LE monitor disconnected.');
       });
 
       if (!device.gatt) {
@@ -877,12 +942,10 @@ export const HeartRateView: React.FC = () => {
       });
 
       setBleConnected(true);
-      setStatusMessage(
-        `Connected to ${device.name || 'BLE Monitor'} — streaming live GATT heart rate`,
-      );
+      setStatusMessage(`Connected to ${device.name || 'BLE Monitor'} — streaming live GATT telemetry.`);
     } catch (err) {
       setStatusMessage(
-        err instanceof Error ? err.message : 'Bluetooth LE pairing cancelled or failed',
+        err instanceof Error ? err.message : 'Bluetooth LE pairing cancelled or failed.',
       );
     }
   };
@@ -892,7 +955,7 @@ export const HeartRateView: React.FC = () => {
       bleDeviceRef.current.gatt.disconnect();
     }
     setBleConnected(false);
-    setStatusMessage('Bluetooth LE monitor disconnected');
+    setStatusMessage('Bluetooth LE monitor disconnected.');
   };
 
   const connectWebSocket = () => {
@@ -901,20 +964,14 @@ export const HeartRateView: React.FC = () => {
       wsRef.current = null;
     }
 
-    if (!wsUrl.trim()) {
-      setStatusMessage('Please enter a WebSocket URL first.');
-      return;
-    }
+    const activeUrl = wsUrl.trim() || getDefaultWsUrl();
+    const activeToken = apiToken.trim() || AuthService.getAccessToken() || '';
 
     try {
-      localStorage.setItem('hp_hr_ws_url', wsUrl);
-      sessionStorage.setItem('hp_hr_token', apiToken);
-      localStorage.removeItem('hp_hr_token');
-
       const urlWithToken =
-        apiToken && !wsUrl.includes('access_token=')
-          ? `${wsUrl}${wsUrl.includes('?') ? '&' : '?'}access_token=${encodeURIComponent(apiToken)}`
-          : wsUrl;
+        activeToken && !activeUrl.includes('access_token=')
+          ? `${activeUrl}${activeUrl.includes('?') ? '&' : '?'}access_token=${encodeURIComponent(activeToken)}`
+          : activeUrl;
 
       setStatusMessage('Connecting to WebSocket...');
       const ws = new WebSocket(urlWithToken);
@@ -922,7 +979,7 @@ export const HeartRateView: React.FC = () => {
 
       ws.onopen = () => {
         setConnected(true);
-        setStatusMessage('Connected to live telemetry stream');
+        setStatusMessage('Connected to live telemetry stream.');
       };
 
       ws.onmessage = (event) => {
@@ -980,17 +1037,18 @@ export const HeartRateView: React.FC = () => {
           // Ignore non-JSON frames
         }
       };
+
       ws.onerror = () => {
-        setStatusMessage('WebSocket error — check endpoint & token');
+        setStatusMessage('WebSocket error — check stream config in Settings → Wearables.');
       };
 
       ws.onclose = () => {
         setConnected(false);
-        setStatusMessage('WebSocket disconnected');
+        setStatusMessage('WebSocket disconnected.');
       };
     } catch (err) {
       setStatusMessage(
-        err instanceof Error ? err.message : 'Failed to connect WebSocket',
+        err instanceof Error ? err.message : 'Failed to connect WebSocket.',
       );
     }
   };
@@ -1001,7 +1059,7 @@ export const HeartRateView: React.FC = () => {
       wsRef.current = null;
     }
     setConnected(false);
-    setStatusMessage('Disconnected');
+    setStatusMessage('Disconnected.');
   };
 
   const handleToggleIngestionPause = async () => {
@@ -1020,244 +1078,17 @@ export const HeartRateView: React.FC = () => {
         setIngestionPaused(nextPaused);
         setStatusMessage(
           nextPaused
-            ? 'Telemetry ingestion paused — overlays will display idle state'
-            : 'Telemetry ingestion resumed',
+            ? 'Telemetry ingestion paused — overlays display idle state.'
+            : 'Telemetry ingestion resumed.',
         );
       } else {
-        setStatusMessage(`Failed to toggle pause: HTTP ${res.status}`);
+        setStatusMessage(`Failed to toggle pause (HTTP ${res.status}).`);
       }
     } catch (err) {
       setStatusMessage(
-        err instanceof Error ? err.message : 'Failed to toggle ingestion pause',
+        err instanceof Error ? err.message : 'Failed to toggle ingestion pause.',
       );
     }
-  };
-
-  const handleApproveWatchCode = async () => {
-    const clean = watchPairCode.trim();
-    if (clean.length !== 6) {
-      setWatchPairNotice('Please enter the 6-digit pairing code shown on your watch.');
-      return;
-    }
-    try {
-      const baseUrl = AuthService.getBackendUrl();
-      const res = await fetch(`${baseUrl}/watch/pair/approve`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...resolveAuthHeader(),
-        },
-        body: JSON.stringify({ code: clean, device_name: 'Wear OS Smartwatch' }),
-      });
-      if (res.ok) {
-        setWatchPairCode('');
-        setWatchPairNotice('Watch paired! Your Wear OS Watch now has a scoped telemetry token.');
-      } else {
-        setWatchPairNotice(`Pairing failed (HTTP ${res.status}): check code or sign in.`);
-      }
-    } catch (err) {
-      setWatchPairNotice(err instanceof Error ? err.message : 'Failed to approve watch code');
-    }
-  };
-
-  const extractCleanSessionId = (rawInput: string): string => {
-    let cleaned = rawInput.trim();
-    if (cleaned.toLowerCase().startsWith('session id:')) {
-      cleaned = cleaned.slice('session id:'.length).trim();
-    }
-    if (cleaned.includes('://') || cleaned.includes('/') || cleaned.includes('?')) {
-      try {
-        const u = new URL(cleaned.includes('://') ? cleaned : `https://${cleaned}`);
-        const qId = u.searchParams.get('id');
-        if (qId) return qId.trim();
-        const parts = u.pathname.split('/').filter(Boolean);
-        if (parts.length > 0) return parts[parts.length - 1].trim();
-      } catch {
-        // Fallback to raw string
-      }
-    }
-    return cleaned;
-  };
-
-  const stopBrowserDirectBridge = useCallback(() => {
-    if (browserBridgeTimerRef.current !== null) {
-      window.clearInterval(browserBridgeTimerRef.current);
-      browserBridgeTimerRef.current = null;
-    }
-    if (browserBridgeWsRef.current) {
-      try {
-        browserBridgeWsRef.current.close();
-      } catch {
-        // Ignore close error
-      }
-      browserBridgeWsRef.current = null;
-    }
-  }, []);
-
-  useEffect(() => {
-    const checkBridgeStatus = async () => {
-      try {
-        const baseUrl = AuthService.getBackendUrl();
-        const res = await fetch(`${baseUrl}/data/session_bridge/status`, {
-          headers: resolveAuthHeader(),
-        });
-        if (res.ok) {
-          const data = (await res.json()) as {
-            active: boolean;
-            session_id?: string | null;
-            status: string;
-          };
-          if (data.active) {
-            setSessionBridgeActive(true);
-            setSessionBridgeStatus(data.status || 'connected');
-            if (data.session_id) setSessionBridgeId(data.session_id);
-          }
-        }
-      } catch {
-        // Ignore offline status check
-      }
-    };
-    void checkBridgeStatus();
-  }, [resolveAuthHeader]);
-
-  const handleStartSessionBridge = async () => {
-    const cleanId = extractCleanSessionId(sessionBridgeId);
-    if (!cleanId) {
-      setSessionBridgeNotice('Please enter a valid Session ID or share link.');
-      return;
-    }
-    setSessionBridgeId(cleanId);
-    localStorage.setItem('hp_session_bridge_id', cleanId);
-    stopBrowserDirectBridge();
-
-    if (sessionBridgeMode === 'server') {
-      try {
-        setSessionBridgeNotice('Starting server session bridge...');
-        const baseUrl = AuthService.getBackendUrl();
-        const res = await fetch(`${baseUrl}/data/session_bridge/start`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            ...resolveAuthHeader(),
-          },
-          body: JSON.stringify({
-            session_id: cleanId,
-          }),
-        });
-        if (res.ok) {
-          const data = (await res.json()) as { status: string; session_id: string };
-          setSessionBridgeActive(true);
-          setSessionBridgeStatus(data.status || 'connected');
-          setSessionBridgeNotice(
-            `Server bridge active for session "${data.session_id}". Streaming live to widgets & dashboard.`,
-          );
-          if (!connected) {
-            connectWebSocket();
-          }
-        } else {
-          setSessionBridgeNotice(`Failed to start server bridge (HTTP ${res.status}).`);
-        }
-      } catch (err) {
-        setSessionBridgeNotice(
-          err instanceof Error ? err.message : 'Failed to start server bridge',
-        );
-      }
-      return;
-    }
-
-    // Browser Direct Mode (Phoenix Channel WebSocket)
-    try {
-      const relayHost = 'app.hyperate.io';
-      const defaultKey = 'bnQ1FoJmfiRprrSUJzrFxt8x8BbllHyqIwq4LsRjW7aCrLuLot6QyCQM9NZRkd9z';
-      const targetUrl = `wss://${relayHost}/ws/${encodeURIComponent(cleanId)}?token=${encodeURIComponent(defaultKey)}`;
-
-      setSessionBridgeStatus('connecting');
-      setSessionBridgeNotice(`Connecting browser directly to session "${cleanId}"...`);
-      const bws = new WebSocket(targetUrl);
-      browserBridgeWsRef.current = bws;
-
-      bws.onopen = () => {
-        setSessionBridgeActive(true);
-        setSessionBridgeStatus('connected');
-        setSessionBridgeNotice(`Connected directly in browser to session "${cleanId}".`);
-        bws.send(
-          JSON.stringify({
-            topic: `hr:${cleanId}`,
-            event: 'phx_join',
-            payload: {},
-            ref: 0,
-          }),
-        );
-        browserBridgeTimerRef.current = window.setInterval(() => {
-          if (bws.readyState === WebSocket.OPEN) {
-            bws.send(
-              JSON.stringify({
-                topic: 'phoenix',
-                event: 'heartbeat',
-                payload: {},
-                ref: 0,
-              }),
-            );
-            bws.send(
-              JSON.stringify({
-                event: 'ping',
-                payload: { timestamp: Date.now() },
-              }),
-            );
-          }
-        }, 10000);
-      };
-
-      bws.onmessage = (ev) => {
-        try {
-          const msg = JSON.parse(ev.data);
-          const rawHr =
-            msg?.event === 'hr_update'
-              ? (msg?.payload?.hr ?? msg?.payload?.heartRate)
-              : (msg?.payload?.hr ?? msg?.heartRate ?? msg?.hr);
-          const bpm = typeof rawHr === 'number' ? Math.round(rawHr) : parseInt(String(rawHr), 10);
-          if (!Number.isNaN(bpm) && bpm > 0 && bpm <= 300) {
-            const ts = Date.now();
-            setSamples((prev) => [
-              ...prev.slice(-59),
-              { measured_at: ts, data: { heart_rate: bpm } },
-            ]);
-            void ingestReadingToServer(bpm, null);
-          }
-        } catch {
-          // Ignore non-JSON frames
-        }
-      };
-
-      bws.onerror = () => {
-        setSessionBridgeStatus('error');
-        setSessionBridgeNotice('Browser WebSocket error — try Server Bridge mode.');
-      };
-
-      bws.onclose = () => {
-        stopBrowserDirectBridge();
-        setSessionBridgeActive(false);
-        setSessionBridgeStatus('disconnected');
-      };
-    } catch (err) {
-      setSessionBridgeNotice(err instanceof Error ? err.message : 'Failed to connect session');
-    }
-  };
-
-  const handleStopSessionBridge = async () => {
-    stopBrowserDirectBridge();
-    try {
-      const baseUrl = AuthService.getBackendUrl();
-      await fetch(`${baseUrl}/data/session_bridge/stop`, {
-        method: 'POST',
-        headers: resolveAuthHeader(),
-      });
-    } catch {
-      // Ignore network error on stop
-    }
-    setSessionBridgeActive(false);
-    setSessionBridgeStatus('disconnected');
-    setSessionBridgeNotice('Session bridge disconnected.');
   };
 
   const handleCreateWidget = async () => {
@@ -1302,22 +1133,23 @@ export const HeartRateView: React.FC = () => {
       });
       if (res.ok) {
         const resData = (await res.json()) as { widget?: TelemetryWidget; id?: string; name?: string };
-        const created: TelemetryWidget | undefined = resData?.widget ?? (resData?.id ? (resData as unknown as TelemetryWidget) : undefined);
+        const created: TelemetryWidget | undefined =
+          resData?.widget ?? (resData?.id ? (resData as unknown as TelemetryWidget) : undefined);
         const widgetId = created?.id;
         const widgetName = created?.name || newWidgetName.trim();
         if (widgetId) {
           const overlayUrl = `${window.location.origin}/widget/view/${widgetId}`;
           setCreatedOverlay({ id: widgetId, name: widgetName, url: overlayUrl });
-          setWidgetNotice(`Broadcast overlay widget "${widgetName}" created successfully!`);
+          setWidgetNotice(`Overlay "${widgetName}" created.`);
         } else {
-          setWidgetNotice('Broadcast overlay widget created.');
+          setWidgetNotice('Overlay created.');
         }
         await fetchWidgets();
       } else {
-        setWidgetNotice(`Failed to create overlay widget: HTTP ${res.status}`);
+        setWidgetNotice(`Failed to create overlay (HTTP ${res.status}).`);
       }
     } catch (err) {
-      setWidgetNotice(err instanceof Error ? err.message : 'Failed to create widget');
+      setWidgetNotice(err instanceof Error ? err.message : 'Failed to create widget.');
     }
   };
 
@@ -1329,6 +1161,7 @@ export const HeartRateView: React.FC = () => {
         headers: resolveAuthHeader(),
       });
       if (res.ok || res.status === 204) {
+        if (createdOverlay?.id === id) setCreatedOverlay(null);
         await fetchWidgets();
       }
     } catch {
@@ -1364,18 +1197,19 @@ export const HeartRateView: React.FC = () => {
       : null;
 
   const getZoneInfo = (bpmVal: number | null) => {
-    if (bpmVal === null) return { label: 'Idle (No Signal)', color: '#90909A' };
-    if (bpmVal < 95) return { label: 'Resting / Normal', color: '#43A047' };
-    if (bpmVal < 120) return { label: 'Warm Up / Light', color: '#8BC34A' };
-    if (bpmVal < 145) return { label: 'Cardio / Aerobic', color: '#FFA726' };
-    return { label: 'Peak / High Intensity', color: '#E53935' };
+    if (bpmVal === null) return { label: 'No Signal', color: '#90909A' };
+    if (bpmVal < 95) return { label: 'Resting', color: '#66BB6A' };
+    if (bpmVal < 120) return { label: 'Light', color: '#9CCC65' };
+    if (bpmVal < 145) return { label: 'Cardio', color: '#FFA726' };
+    return { label: 'Peak', color: '#EF5350' };
   };
 
   const zone = getZoneInfo(currentBpm);
+  const isLive = connected || bleConnected;
 
   // Build SVG waveform points
   const chartWidth = 600;
-  const chartHeight = 160;
+  const chartHeight = 168;
   const points = samples
     .map((s, idx) => {
       const x =
@@ -1419,368 +1253,9 @@ export const HeartRateView: React.FC = () => {
   const previewNumAnimCss = resolveNumberAnimation(newWidgetNumberAnimation);
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-      {/* Header Card */}
-      <div
-        className="m3-card"
-        style={{
-          display: 'flex',
-          flexWrap: 'wrap',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          gap: 12,
-        }}
-      >
-        <div>
-          <h2 style={{ margin: 0, fontSize: 20, fontWeight: 700 }}>
-            Heart Rate &amp; Wearable Telemetry
-          </h2>
-          <p
-            style={{
-              margin: '4px 0 0 0',
-              fontSize: 13,
-              color: 'var(--md-sys-color-on-surface-variant)',
-            }}
-          >
-            Real-time WebSocket v1/v2, Bluetooth LE GATT, OSC integrations &amp; OBS broadcast overlays
-          </p>
-        </div>
-        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-          {!connected ? (
-            <button
-              type="button"
-              className="m3-btn-filled"
-              onClick={connectWebSocket}
-            >
-              <span className="material-symbols-rounded" style={{ fontSize: 18 }}>
-                sensors
-              </span>
-              Connect Live WS
-            </button>
-          ) : (
-            <button
-              type="button"
-              className="m3-btn-outlined"
-              onClick={disconnectWebSocket}
-            >
-              <span className="material-symbols-rounded" style={{ fontSize: 18 }}>
-                link_off
-              </span>
-              Disconnect WS
-            </button>
-          )}
-          {!bleConnected ? (
-            <button
-              type="button"
-              className="m3-btn-tonal"
-              onClick={connectBleMonitor}
-              title="Pair a Bluetooth LE Heart Rate Monitor (0x180D) directly in the browser"
-            >
-              <span className="material-symbols-rounded" style={{ fontSize: 18 }}>
-                bluetooth_searching
-              </span>
-              Pair BLE Monitor
-            </button>
-          ) : (
-            <button
-              type="button"
-              className="m3-btn-outlined"
-              onClick={disconnectBleMonitor}
-            >
-              <span className="material-symbols-rounded" style={{ fontSize: 18 }}>
-                bluetooth_connected
-              </span>
-              Disconnect {bleDeviceName || 'BLE'}
-            </button>
-          )}
-          <button
-            type="button"
-            className="m3-btn-outlined"
-            onClick={handleToggleIngestionPause}
-            style={{
-              color: ingestionPaused
-                ? 'var(--md-sys-color-error)'
-                : 'var(--md-sys-color-on-surface)',
-            }}
-          >
-            <span className="material-symbols-rounded" style={{ fontSize: 18 }}>
-              {ingestionPaused ? 'play_arrow' : 'pause'}
-            </span>
-            {ingestionPaused ? 'Resume Stream' : 'Pause Stream'}
-          </button>
-          {samples.length > 0 && (
-            <button
-              type="button"
-              className="m3-btn-tonal"
-              onClick={() => setSamples([])}
-            >
-              <span className="material-symbols-rounded" style={{ fontSize: 18 }}>
-                restart_alt
-              </span>
-              Clear
-            </button>
-          )}
-        </div>
-      </div>
-
-      {/* Live BPM Hero & Chart Grid */}
-      <div
-        style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))',
-          gap: 16,
-        }}
-      >
-        {/* Current BPM Card */}
-        <div
-          className="m3-card"
-          style={{
-            display: 'flex',
-            flexDirection: 'column',
-            alignItems: 'center',
-            justifyContent: 'center',
-            padding: 28,
-            position: 'relative',
-          }}
-        >
-          {/* Top-right Battery & Pause Badges */}
-          <div
-            style={{
-              position: 'absolute',
-              top: 14,
-              right: 14,
-              display: 'flex',
-              gap: 8,
-              alignItems: 'center',
-            }}
-          >
-            {ingestionPaused && (
-              <span
-                style={{
-                  padding: '3px 10px',
-                  borderRadius: 999,
-                  background: 'rgba(239, 83, 80, 0.16)',
-                  color: 'var(--md-sys-color-error)',
-                  fontSize: 11,
-                  fontWeight: 700,
-                }}
-              >
-                PAUSED
-              </span>
-            )}
-            <span
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: 4,
-                padding: '3px 10px',
-                borderRadius: 999,
-                background: 'rgba(255,255,255,0.06)',
-                color: 'var(--md-sys-color-on-surface-variant)',
-                fontSize: 11.5,
-                fontWeight: 700,
-              }}
-              title="Wearable Sensor Battery Level"
-            >
-              <span className="material-symbols-rounded" style={{ fontSize: 15 }}>
-                battery_full
-              </span>
-              {batteryPercent !== null ? `${batteryPercent}%` : '--%'}
-            </span>
-          </div>
-
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: 12,
-            }}
-          >
-            <span
-              className="material-symbols-rounded"
-              style={{
-                fontSize: 44,
-                color: zone.color,
-              }}
-            >
-              favorite
-            </span>
-            <div>
-              <div style={{ fontSize: 48, fontWeight: 800, lineHeight: 1 }}>
-                {currentBpm !== null ? currentBpm : '--'}
-              </div>
-              <div
-                style={{
-                  fontSize: 12,
-                  color: 'var(--md-sys-color-on-surface-variant)',
-                  fontWeight: 600,
-                  marginTop: 2,
-                }}
-              >
-                BPM
-              </div>
-            </div>
-          </div>
-
-          <div
-            style={{
-              marginTop: 14,
-              padding: '5px 14px',
-              borderRadius: 999,
-              background: `${zone.color}22`,
-              color: zone.color,
-              fontSize: 13,
-              fontWeight: 700,
-            }}
-          >
-            {zone.label}
-          </div>
-
-          <div
-            style={{
-              marginTop: 12,
-              fontSize: 12,
-              color: 'var(--md-sys-color-outline)',
-              textAlign: 'center',
-            }}
-          >
-            {statusMessage}
-          </div>
-
-          {/* Mini Stats Row */}
-          <div
-            style={{
-              display: 'flex',
-              justifyContent: 'space-around',
-              width: '100%',
-              marginTop: 20,
-              paddingTop: 14,
-              borderTop: '1px solid rgba(255,255,255,0.06)',
-            }}
-          >
-            <div style={{ textAlign: 'center' }}>
-              <div style={{ fontSize: 11, color: 'var(--md-sys-color-outline)' }}>
-                MIN
-              </div>
-              <div style={{ fontSize: 17, fontWeight: 700 }}>
-                {minBpm ?? '--'}
-              </div>
-            </div>
-            <div style={{ textAlign: 'center' }}>
-              <div style={{ fontSize: 11, color: 'var(--md-sys-color-outline)' }}>
-                AVG
-              </div>
-              <div style={{ fontSize: 17, fontWeight: 700 }}>
-                {avgBpm ?? '--'}
-              </div>
-            </div>
-            <div style={{ textAlign: 'center' }}>
-              <div style={{ fontSize: 11, color: 'var(--md-sys-color-outline)' }}>
-                MAX
-              </div>
-              <div style={{ fontSize: 17, fontWeight: 700 }}>
-                {maxBpm ?? '--'}
-              </div>
-            </div>
-          </div>
-        </div>
-
-        {/* Live Waveform Card */}
-        <div
-          className="m3-card"
-          style={{
-            display: 'flex',
-            flexDirection: 'column',
-            justifyContent: 'space-between',
-          }}
-        >
-          <div
-            style={{
-              display: 'flex',
-              justifyContent: 'space-between',
-              alignItems: 'center',
-              marginBottom: 10,
-            }}
-          >
-            <span style={{ fontWeight: 700, fontSize: 15 }}>
-              Real-Time Telemetry Stream
-            </span>
-            <span
-              style={{
-                fontSize: 12,
-                color:
-                  connected || bleConnected
-                    ? '#66BB6A'
-                    : 'var(--md-sys-color-outline)',
-              }}
-            >
-              {connected || bleConnected ? '● LIVE' : '○ OFFLINE'}
-            </span>
-          </div>
-
-          {samples.length < 2 ? (
-            <div
-              style={{
-                height: 160,
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                color: 'var(--md-sys-color-outline)',
-                fontSize: 13,
-                background: 'rgba(0,0,0,0.18)',
-                borderRadius: 12,
-              }}
-            >
-              Waiting for wearable heart rate telemetry...
-            </div>
-          ) : (
-            <svg
-              viewBox={`0 0 ${chartWidth} ${chartHeight}`}
-              style={{
-                width: '100%',
-                height: 160,
-                background: 'rgba(0,0,0,0.18)',
-                borderRadius: 12,
-              }}
-            >
-              <defs>
-                <linearGradient id="hrGrad" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stopColor={zone.color} stopOpacity="0.45" />
-                  <stop offset="100%" stopColor={zone.color} stopOpacity="0.0" />
-                </linearGradient>
-              </defs>
-              <polygon
-                points={`0,${chartHeight} ${points} ${chartWidth},${chartHeight}`}
-                fill="url(#hrGrad)"
-              />
-              <polyline
-                fill="none"
-                stroke={zone.color}
-                strokeWidth="3"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                points={points}
-              />
-            </svg>
-          )}
-
-          <div
-            style={{
-              display: 'flex',
-              justifyContent: 'space-between',
-              fontSize: 11,
-              color: 'var(--md-sys-color-outline)',
-              marginTop: 8,
-            }}
-          >
-            <span>60s window</span>
-            <span>Now</span>
-          </div>
-        </div>
-      </div>
-
-      {/* Historical Telemetry Statistics (24h / 7d / 30d) */}
-      <div className="m3-card">
+    <div className="telemetry-shell">
+      {/* Compact Persistent Header & Connection Bar */}
+      <div className="m3-card" style={{ padding: '14px 18px' }}>
         <div
           style={{
             display: 'flex',
@@ -1788,1135 +1263,1102 @@ export const HeartRateView: React.FC = () => {
             alignItems: 'center',
             justifyContent: 'space-between',
             gap: 12,
-            marginBottom: 14,
           }}
         >
           <div>
-            <h3 style={{ margin: 0, fontSize: 16, fontWeight: 700 }}>
-              Telemetry Window Statistics
-            </h3>
-            <p
-              style={{
-                margin: '3px 0 0 0',
-                fontSize: 12.5,
-                color: 'var(--md-sys-color-on-surface-variant)',
-              }}
-            >
-              Aggregated server heart rate metrics, active time &amp; estimated energy expenditure
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+              <h2 style={{ margin: 0, fontSize: 18, fontWeight: 700 }}>
+                Heart Rate &amp; Wearable Telemetry
+              </h2>
+              <span
+                className="m3-status-pill"
+                style={{
+                  background: ingestionPaused
+                    ? 'rgba(239, 83, 80, 0.15)'
+                    : isLive
+                      ? 'rgba(102, 187, 106, 0.15)'
+                      : 'var(--md-sys-color-surface-container)',
+                  color: ingestionPaused
+                    ? 'var(--md-sys-color-error)'
+                    : isLive
+                      ? '#66BB6A'
+                      : 'var(--md-sys-color-outline)',
+                }}
+              >
+                <span
+                  className="m3-status-dot"
+                  style={{
+                    background: ingestionPaused
+                      ? 'var(--md-sys-color-error)'
+                      : isLive
+                        ? '#66BB6A'
+                        : 'var(--md-sys-color-outline)',
+                  }}
+                />
+                {ingestionPaused
+                  ? 'Paused'
+                  : connected
+                    ? 'Live · WS'
+                    : bleConnected
+                      ? `Live · ${bleDeviceName || 'BLE'}`
+                      : 'Offline'}
+              </span>
+              {batteryPercent !== null && (
+                <span
+                  className="m3-status-pill"
+                  style={{
+                    background: 'var(--md-sys-color-surface-container)',
+                    color: 'var(--md-sys-color-on-surface-variant)',
+                  }}
+                  title="Wearable Battery Level"
+                >
+                  <span className="material-symbols-rounded" style={{ fontSize: 14 }}>
+                    battery_full
+                  </span>
+                  {batteryPercent}%
+                </span>
+              )}
+            </div>
+            <p className="m3-section-subtitle" style={{ marginTop: 3 }}>
+              {statusMessage}
             </p>
           </div>
-          <div className="segmented-group">
-            {(['24h', '7d', '30d'] as const).map((r) => (
-              <button
-                key={r}
-                type="button"
-                className={`segmented-btn ${statsRange === r ? 'active' : ''}`}
-                onClick={() => setStatsRange(r)}
-              >
-                {r.toUpperCase()}
-              </button>
-            ))}
-          </div>
-        </div>
 
-        <div
-          style={{
-            display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))',
-            gap: 12,
-          }}
-        >
-          <div
-            style={{
-              padding: 14,
-              borderRadius: 12,
-              background: 'var(--md-sys-color-surface)',
-              border: '1px solid rgba(255,255,255,0.06)',
-            }}
-          >
-            <div style={{ fontSize: 11, color: 'var(--md-sys-color-outline)' }}>
-              MIN BPM ({statsRange})
-            </div>
-            <div style={{ fontSize: 22, fontWeight: 800, marginTop: 4 }}>
-              {serverStats?.minimum_beats_per_minute ?? 0}
-            </div>
-          </div>
-          <div
-            style={{
-              padding: 14,
-              borderRadius: 12,
-              background: 'var(--md-sys-color-surface)',
-              border: '1px solid rgba(255,255,255,0.06)',
-            }}
-          >
-            <div style={{ fontSize: 11, color: 'var(--md-sys-color-outline)' }}>
-              AVG BPM ({statsRange})
-            </div>
-            <div style={{ fontSize: 22, fontWeight: 800, marginTop: 4 }}>
-              {serverStats?.average_beats_per_minute ?? 0}
-            </div>
-          </div>
-          <div
-            style={{
-              padding: 14,
-              borderRadius: 12,
-              background: 'var(--md-sys-color-surface)',
-              border: '1px solid rgba(255,255,255,0.06)',
-            }}
-          >
-            <div style={{ fontSize: 11, color: 'var(--md-sys-color-outline)' }}>
-              MAX BPM ({statsRange})
-            </div>
-            <div style={{ fontSize: 22, fontWeight: 800, marginTop: 4 }}>
-              {serverStats?.maximum_beats_per_minute ?? 0}
-            </div>
-          </div>
-          <div
-            style={{
-              padding: 14,
-              borderRadius: 12,
-              background: 'var(--md-sys-color-surface)',
-              border: '1px solid rgba(255,255,255,0.06)',
-            }}
-          >
-            <div style={{ fontSize: 11, color: 'var(--md-sys-color-outline)' }}>
-              ACTIVE TIME
-            </div>
-            <div style={{ fontSize: 22, fontWeight: 800, marginTop: 4 }}>
-              {Math.round((serverStats?.ACTIVE_TIME_SECONDS ?? 0) / 60)}m
-            </div>
-          </div>
-          <div
-            style={{
-              padding: 14,
-              borderRadius: 12,
-              background: 'var(--md-sys-color-surface)',
-              border: '1px solid rgba(255,255,255,0.06)',
-            }}
-          >
-            <div style={{ fontSize: 11, color: 'var(--md-sys-color-outline)' }}>
-              CALORIES BURNED
-            </div>
-            <div style={{ fontSize: 22, fontWeight: 800, marginTop: 4 }}>
-              {serverStats?.CALORIES_BURNED ?? 0} kcal
-            </div>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            {!connected ? (
+              <button type="button" className="m3-btn-filled" onClick={connectWebSocket}>
+                <span className="material-symbols-rounded" style={{ fontSize: 17 }}>
+                  sensors
+                </span>
+                Connect Live WS
+              </button>
+            ) : (
+              <button type="button" className="m3-btn-outlined" onClick={disconnectWebSocket}>
+                <span className="material-symbols-rounded" style={{ fontSize: 17 }}>
+                  link_off
+                </span>
+                Disconnect WS
+              </button>
+            )}
+
+            {!bleConnected ? (
+              <button
+                type="button"
+                className="m3-btn-tonal"
+                onClick={() => void connectBleMonitor()}
+                title="Pair a Bluetooth LE Heart Rate Monitor (0x180D) directly in the browser"
+              >
+                <span className="material-symbols-rounded" style={{ fontSize: 17 }}>
+                  bluetooth_searching
+                </span>
+                Pair BLE Monitor
+              </button>
+            ) : (
+              <button type="button" className="m3-btn-outlined" onClick={disconnectBleMonitor}>
+                <span className="material-symbols-rounded" style={{ fontSize: 17 }}>
+                  bluetooth_connected
+                </span>
+                Disconnect BLE
+              </button>
+            )}
+
+            <button
+              type="button"
+              className="m3-btn-outlined"
+              onClick={() => void handleToggleIngestionPause()}
+              style={{
+                color: ingestionPaused
+                  ? 'var(--md-sys-color-error)'
+                  : 'var(--md-sys-color-on-surface)',
+              }}
+            >
+              <span className="material-symbols-rounded" style={{ fontSize: 17 }}>
+                {ingestionPaused ? 'play_arrow' : 'pause'}
+              </span>
+              {ingestionPaused ? 'Resume' : 'Pause'}
+            </button>
+
+            {samples.length > 0 && (
+              <button type="button" className="m3-btn-outlined" onClick={() => setSamples([])}>
+                <span className="material-symbols-rounded" style={{ fontSize: 17 }}>
+                  restart_alt
+                </span>
+                Clear
+              </button>
+            )}
           </div>
         </div>
       </div>
 
-      {/* Broadcast Widgets & OBS Browser Source Overlays */}
-      <div className="m3-card">
-        <h3 style={{ margin: '0 0 6px 0', fontSize: 16, fontWeight: 700 }}>
-          Broadcast Widgets &amp; OBS Overlays
-        </h3>
-        <p
-          style={{
-            margin: '0 0 14px 0',
-            fontSize: 12.5,
-            color: 'var(--md-sys-color-on-surface-variant)',
-          }}
-        >
-          Create public transparent Browser Source URLs for OBS Studio, Twitch streams, or VR overlays with customizable icons, beating rhythms, and number transitions.
-        </p>
-
-        {widgetNotice && (
-          <div
-            style={{
-              padding: '8px 12px',
-              borderRadius: 10,
-              background: 'rgba(102, 187, 106, 0.14)',
-              color: 'var(--md-sys-color-on-surface)',
-              fontSize: 12.5,
-              marginBottom: 12,
-              wordBreak: 'break-all',
-            }}
+      {/* 2-Tab Segmented Bar: Live Monitor | OBS Overlays */}
+      <div className="subtab-bar-wrap">
+        <div className="segmented-group" role="tablist" aria-label="Heart Rate sections">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeSubTab === 'monitor'}
+            className={`segmented-btn ${activeSubTab === 'monitor' ? 'active' : ''}`}
+            onClick={() => setActiveSubTab('monitor')}
           >
-            {widgetNotice}
-          </div>
-        )}
-
-        {createdOverlay && (
-          <div
-            style={{
-              padding: 16,
-              borderRadius: 14,
-              background: 'rgba(102, 187, 106, 0.12)',
-              border: '1px solid rgba(102, 187, 106, 0.35)',
-              marginBottom: 16,
-              display: 'flex',
-              flexDirection: 'column',
-              gap: 10,
-            }}
-          >
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-              <span style={{ fontWeight: 700, fontSize: 14, color: '#81C784' }}>
-                ✓ Overlay Ready for OBS Studio: {createdOverlay.name}
-              </span>
-              <button
-                type="button"
-                className="m3-icon-btn"
-                onClick={() => setCreatedOverlay(null)}
-                style={{ color: 'var(--md-sys-color-on-surface-variant)' }}
-                title="Dismiss"
-              >
-                <span className="material-symbols-rounded" style={{ fontSize: 18 }}>close</span>
-              </button>
-            </div>
-            <div
-              style={{
-                fontFamily: 'monospace',
-                fontSize: 13,
-                padding: '8px 12px',
-                background: 'rgba(0,0,0,0.3)',
-                borderRadius: 8,
-                wordBreak: 'break-all',
-                userSelect: 'all',
-              }}
-            >
-              {createdOverlay.url}
-            </div>
-            <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
-              <button
-                type="button"
-                className="m3-btn-filled"
-                onClick={() => handleCopyWidgetUrl(createdOverlay.id)}
-                style={{ padding: '6px 14px', fontSize: 12.5 }}
-              >
-                <span className="material-symbols-rounded" style={{ fontSize: 16 }}>content_copy</span>
-                Copy OBS Browser Source URL
-              </button>
-              <a
-                href={createdOverlay.url}
-                target="_blank"
-                rel="noreferrer"
-                className="m3-btn-outlined"
-                style={{ padding: '6px 14px', fontSize: 12.5, textDecoration: 'none' }}
-              >
-                <span className="material-symbols-rounded" style={{ fontSize: 16 }}>open_in_new</span>
-                Preview Overlay
-              </a>
-              <span style={{ fontSize: 12, color: 'var(--md-sys-color-on-surface-variant)' }}>
-                OBS settings: Recommended 1920x1080 (full stream overlay with canvas alignment) or 400x140 (compact box), and check "Shutdown source when not visible"
-              </span>
-            </div>
-          </div>
-        )}
-
-        {/* Live Interactive Preview Box */}
-        <div
-          style={{
-            borderRadius: 14,
-            border: '1px solid var(--md-sys-color-outline-variant)',
-            background: 'var(--md-sys-color-surface-container-high)',
-            padding: '16px 20px',
-            marginBottom: 16,
-            display: 'flex',
-            flexDirection: 'column',
-            gap: 12,
-          }}
-        >
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
-            <span style={{ fontSize: 13, fontWeight: 700, color: 'var(--md-sys-color-on-surface)' }}>
-              Live Overlay Preview (Transparent in OBS)
+            <span className="material-symbols-rounded" style={{ fontSize: 16 }}>
+              monitoring
             </span>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-              <span style={{ fontSize: 11.5, color: 'var(--md-sys-color-outline)' }}>Test Pulse:</span>
-              {[72, 98, 134, 162].map((testVal) => (
-                <button
-                  key={testVal}
-                  type="button"
-                  className="m3-btn-tonal"
-                  style={{ padding: '3px 8px', fontSize: 11 }}
-                  onClick={() => handleUpdatePreviewBpm(testVal)}
-                >
-                  {testVal}
-                </button>
-              ))}
-              <button
-                type="button"
-                className="m3-btn-tonal"
-                style={{ padding: '3px 8px', fontSize: 11 }}
-                onClick={() => handleUpdatePreviewBpm(65 + Math.floor(Math.random() * 95))}
-                title="Random BPM to test transition animation"
-              >
-                🎲 Random
-              </button>
-            </div>
-          </div>
-
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              minHeight: 140,
-              padding: '18px 24px',
-              borderRadius: 12,
-              background: 'repeating-conic-gradient(#1e1e24 0% 25%, #2a2a34 0% 50%) 50% / 20px 20px',
-              border: '1px solid rgba(255,255,255,0.06)',
-              overflow: 'hidden',
-            }}
+            Live Monitor
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeSubTab === 'overlays'}
+            className={`segmented-btn ${activeSubTab === 'overlays' ? 'active' : ''}`}
+            onClick={() => setActiveSubTab('overlays')}
           >
-            <style>{getAnimationKeyframes(newWidgetCss)}</style>
+            <span className="material-symbols-rounded" style={{ fontSize: 16 }}>
+              tv
+            </span>
+            OBS Overlays
+            {widgets.length > 0 && (
+              <span
+                style={{
+                  fontSize: 11,
+                  padding: '0 6px',
+                  borderRadius: 999,
+                  background: 'rgba(255,255,255,0.1)',
+                }}
+              >
+                {widgets.length}
+              </span>
+            )}
+          </button>
+        </div>
+
+        <span style={{ fontSize: 12, color: 'var(--md-sys-color-outline)' }}>
+          Wear OS pairing, Session Bridge &amp; endpoint overrides live in Settings → Wearables.
+        </span>
+      </div>
+
+      {/* SUB-TAB 1: LIVE MONITOR */}
+      {activeSubTab === 'monitor' && (
+        <>
+          <div className="telemetry-hero-grid">
+            {/* Live BPM Hero Card */}
             <div
-              className="telemetry-widget-overlay"
+              className="m3-card"
               style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '0.25em',
-                padding: '0.2em 0.35em',
-                fontSize: `${newWidgetFontSize}px`,
-                fontFamily: 'Inter, system-ui, sans-serif',
-                color: previewActiveColor,
-                userSelect: 'none',
+                display: 'flex',
+                flexDirection: 'column',
+                justifyContent: 'space-between',
+                padding: 22,
               }}
             >
-              {newWidgetShowIcon && (
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <span style={{ fontSize: 13, fontWeight: 700, color: 'var(--md-sys-color-on-surface-variant)' }}>
+                  Current Heart Rate
+                </span>
                 <span
-                  className="telemetry-widget-heart"
+                  className="m3-status-pill"
                   style={{
-                    display: 'inline-block',
-                    animation: previewBeatCss,
-                    filter: 'drop-shadow(0 2px 8px rgba(0,0,0,0.45))',
+                    background: `${zone.color}20`,
+                    color: zone.color,
                   }}
                 >
-                  {renderWidgetIcon(livePreviewCfg, previewActiveColor, '0.95em')}
+                  {zone.label}
                 </span>
-              )}
-              <div style={{ display: 'flex', alignItems: 'baseline', gap: '0.15em' }}>
+              </div>
+
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: 14,
+                  padding: '22px 0',
+                }}
+              >
                 <span
-                  key={previewAnimKey}
-                  className="telemetry-widget-bpm"
-                  style={{
-                    fontSize: '1em',
-                    fontWeight: 800,
-                    lineHeight: 1,
-                    display: 'inline-block',
-                    textShadow: '0 2px 10px rgba(0,0,0,0.55)',
-                    animation: previewNumAnimCss,
-                  }}
+                  className="material-symbols-rounded"
+                  style={{ fontSize: 40, color: zone.color }}
                 >
-                  {previewBpm}
+                  favorite
                 </span>
-                {newWidgetShowLabel && (
+                <div style={{ display: 'flex', alignItems: 'baseline', gap: 6 }}>
                   <span
-                    className="telemetry-widget-label"
                     style={{
-                      fontSize: '0.34em',
+                      fontSize: 54,
+                      fontWeight: 800,
+                      lineHeight: 1,
+                      fontVariantNumeric: 'tabular-nums',
+                    }}
+                  >
+                    {currentBpm !== null ? currentBpm : '--'}
+                  </span>
+                  <span
+                    style={{
+                      fontSize: 14,
                       fontWeight: 700,
-                      opacity: 0.88,
-                      textShadow: '0 1px 6px rgba(0,0,0,0.5)',
+                      color: 'var(--md-sys-color-on-surface-variant)',
                     }}
                   >
                     BPM
                   </span>
-                )}
+                </div>
               </div>
-              {newWidgetShowBattery && (
-                <span
-                  className="telemetry-widget-battery"
-                  style={{
-                    fontSize: '0.26em',
-                    opacity: 0.75,
-                    fontWeight: 600,
-                  }}
-                >
-                  90%
-                </span>
-              )}
-            </div>
-          </div>
 
-          {/* Quick Theme Presets */}
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-            <span style={{ fontSize: 11.5, fontWeight: 600, color: 'var(--md-sys-color-on-surface-variant)' }}>
-              Presets:
-            </span>
-            <button
-              type="button"
-              className="m3-btn-tonal"
-              style={{ padding: '4px 10px', fontSize: 12 }}
-              onClick={() =>
-                applyThemePreset({
-                  color: '#FF5252',
-                  icon: 'heart',
-                  beat: 'heartbeat',
-                  numAnim: 'pop',
-                  showLabel: true,
-                  css: '',
-                })
-              }
-            >
-              ❤️ Classic Red
-            </button>
-            <button
-              type="button"
-              className="m3-btn-tonal"
-              style={{ padding: '4px 10px', fontSize: 12 }}
-              onClick={() =>
-                applyThemePreset({
-                  color: '#00E5FF',
-                  icon: 'bolt',
-                  beat: 'glow',
-                  numAnim: 'fade',
-                  showLabel: true,
-                  css: 'text-shadow: 0 0 10px #00E5FF, 0 0 20px #00E5FF;',
-                })
-              }
-            >
-              ⚡ Neon Glow
-            </button>
-            <button
-              type="button"
-              className="m3-btn-tonal"
-              style={{ padding: '4px 10px', fontSize: 12 }}
-              onClick={() =>
-                applyThemePreset({
-                  color: '#FFE600',
-                  icon: 'flame',
-                  beat: 'bounce',
-                  numAnim: 'slide',
-                  showLabel: true,
-                  css: 'letter-spacing: 2px; font-weight: 900;',
-                })
-              }
-            >
-              🔥 Cyberpunk
-            </button>
-            <button
-              type="button"
-              className="m3-btn-tonal"
-              style={{ padding: '4px 10px', fontSize: 12 }}
-              onClick={() =>
-                applyThemePreset({
-                  color: '#FFFFFF',
-                  icon: 'vital_signs',
-                  beat: 'smooth',
-                  numAnim: 'fade',
-                  showLabel: false,
-                  css: 'letter-spacing: -1px;',
-                })
-              }
-            >
-              〰️ Minimalist Mono
-            </button>
-            <button
-              type="button"
-              className="m3-btn-tonal"
-              style={{ padding: '4px 10px', fontSize: 12 }}
-              onClick={() =>
-                applyThemePreset({
-                  color: '#FF80AB',
-                  icon: 'custom_emoji',
-                  emoji: '🐾',
-                  beat: 'heartbeat',
-                  numAnim: 'pop',
-                  showLabel: true,
-                  css: '',
-                })
-              }
-            >
-              🐾 Pastel Kawaii
-            </button>
-          </div>
-        </div>
-
-        {/* Customization Form Grid */}
-        <div
-          style={{
-            display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))',
-            gap: 12,
-            marginBottom: 14,
-          }}
-        >
-          <div>
-            <label style={{ display: 'block', fontSize: 12, color: 'var(--md-sys-color-on-surface-variant)', marginBottom: 4 }}>
-              Overlay Name
-            </label>
-            <input
-              type="text"
-              value={newWidgetName}
-              onChange={(e) => setNewWidgetName(e.target.value)}
-              placeholder="Overlay name..."
-              style={{
-                width: '100%',
-                padding: '9px 12px',
-                borderRadius: 10,
-                border: '1px solid var(--md-sys-color-outline-variant)',
-                background: 'var(--md-sys-color-surface)',
-                color: 'var(--md-sys-color-on-surface)',
-                fontSize: 13,
-              }}
-            />
-          </div>
-
-          <div>
-            <label style={{ display: 'block', fontSize: 12, color: 'var(--md-sys-color-on-surface-variant)', marginBottom: 4 }}>
-              Font Size (px: 16–360)
-            </label>
-            <input
-              type="number"
-              min={16}
-              max={360}
-              value={newWidgetFontSize}
-              onChange={(e) =>
-                setNewWidgetFontSize(Math.max(16, parseInt(e.target.value, 10) || 80))
-              }
-              style={{
-                width: '100%',
-                padding: '9px 12px',
-                borderRadius: 10,
-                border: '1px solid var(--md-sys-color-outline-variant)',
-                background: 'var(--md-sys-color-surface)',
-                color: 'var(--md-sys-color-on-surface)',
-                fontSize: 13,
-              }}
-            />
-            <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', marginTop: 6 }}>
-              {[
-                { label: '48px', size: 48, title: 'Compact (400x140)' },
-                { label: '80px', size: 80, title: 'Default Standard' },
-                { label: '112px', size: 112, title: '1080p Stream' },
-                { label: '160px', size: 160, title: '1440p / 2K' },
-                { label: '220px', size: 220, title: '4K UHD' },
-              ].map((p) => (
-                <button
-                  key={p.size}
-                  type="button"
-                  className="m3-btn-tonal"
-                  style={{
-                    padding: '2px 7px',
-                    fontSize: 11,
-                    minHeight: 24,
-                    background:
-                      newWidgetFontSize === p.size
-                        ? 'var(--md-sys-color-primary-container)'
-                        : undefined,
-                    color:
-                      newWidgetFontSize === p.size
-                        ? 'var(--md-sys-color-on-primary-container)'
-                        : undefined,
-                  }}
-                  title={p.title}
-                  onClick={() => setNewWidgetFontSize(p.size)}
-                >
-                  {p.label}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div>
-            <label style={{ display: 'block', fontSize: 12, color: 'var(--md-sys-color-on-surface-variant)', marginBottom: 4 }}>
-              Canvas Alignment (OBS Viewport)
-            </label>
-            <select
-              value={newWidgetAlignment}
-              onChange={(e) => setNewWidgetAlignment(e.target.value as WidgetAlignment)}
-              style={{
-                width: '100%',
-                padding: '9px 12px',
-                borderRadius: 10,
-                border: '1px solid var(--md-sys-color-outline-variant)',
-                background: 'var(--md-sys-color-surface)',
-                color: 'var(--md-sys-color-on-surface)',
-                fontSize: 13,
-              }}
-            >
-              <option value="top-left">↖ Top-Left</option>
-              <option value="top-right">↗ Top-Right</option>
-              <option value="center">⊙ Center</option>
-              <option value="bottom-left">↙ Bottom-Left</option>
-              <option value="bottom-right">↘ Bottom-Right</option>
-            </select>
-          </div>
-
-          <div>
-            <label style={{ display: 'block', fontSize: 12, color: 'var(--md-sys-color-on-surface-variant)', marginBottom: 4 }}>
-              Base Text / Theme Color
-            </label>
-            <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-              <input
-                type="color"
-                value={newWidgetTextColor}
-                onChange={(e) => setNewWidgetTextColor(e.target.value)}
+              <div
                 style={{
-                  width: 38,
-                  height: 38,
-                  border: 'none',
-                  borderRadius: 8,
-                  cursor: 'pointer',
-                  background: 'transparent',
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(3, 1fr)',
+                  gap: 8,
+                  paddingTop: 14,
+                  borderTop: '1px solid var(--md-sys-color-outline-variant)',
+                  textAlign: 'center',
                 }}
-              />
-              <input
-                type="text"
-                value={newWidgetTextColor}
-                onChange={(e) => setNewWidgetTextColor(e.target.value)}
-                placeholder="#FFFFFF"
-                style={{
-                  flex: 1,
-                  padding: '9px 12px',
-                  borderRadius: 10,
-                  border: '1px solid var(--md-sys-color-outline-variant)',
-                  background: 'var(--md-sys-color-surface)',
-                  color: 'var(--md-sys-color-on-surface)',
-                  fontSize: 13,
-                }}
-              />
-            </div>
-          </div>
-
-          <div>
-            <label style={{ display: 'block', fontSize: 12, color: 'var(--md-sys-color-on-surface-variant)', marginBottom: 4 }}>
-              Icon Symbol
-            </label>
-            <select
-              value={newWidgetIconType}
-              onChange={(e) => setNewWidgetIconType(e.target.value as WidgetIconType)}
-              style={{
-                width: '100%',
-                padding: '9px 12px',
-                borderRadius: 10,
-                border: '1px solid var(--md-sys-color-outline-variant)',
-                background: 'var(--md-sys-color-surface)',
-                color: 'var(--md-sys-color-on-surface)',
-                fontSize: 13,
-              }}
-            >
-              <option value="heart">Heart (Favorite)</option>
-              <option value="vital_signs">Vital Signs Pulse</option>
-              <option value="flame">Flame (Fire)</option>
-              <option value="bolt">Lightning Bolt</option>
-              <option value="paw">Paw Print</option>
-              <option value="ecg">ECG Wave</option>
-              <option value="medical">Medical Cross</option>
-              <option value="custom_emoji">Custom Emoji</option>
-            </select>
-          </div>
-
-          {newWidgetIconType === 'custom_emoji' && (
-            <div>
-              <label style={{ display: 'block', fontSize: 12, color: 'var(--md-sys-color-on-surface-variant)', marginBottom: 4 }}>
-                Custom Emoji
-              </label>
-              <input
-                type="text"
-                value={newWidgetCustomEmoji}
-                onChange={(e) => setNewWidgetCustomEmoji(e.target.value)}
-                placeholder="❤️ or 🔥 or 🐾"
-                style={{
-                  width: '100%',
-                  padding: '9px 12px',
-                  borderRadius: 10,
-                  border: '1px solid var(--md-sys-color-outline-variant)',
-                  background: 'var(--md-sys-color-surface)',
-                  color: 'var(--md-sys-color-on-surface)',
-                  fontSize: 13,
-                }}
-              />
-            </div>
-          )}
-
-          <div>
-            <label style={{ display: 'block', fontSize: 12, color: 'var(--md-sys-color-on-surface-variant)', marginBottom: 4 }}>
-              Beating Animation
-            </label>
-            <select
-              value={newWidgetBeatAnimation}
-              onChange={(e) => setNewWidgetBeatAnimation(e.target.value as WidgetBeatAnimation)}
-              style={{
-                width: '100%',
-                padding: '9px 12px',
-                borderRadius: 10,
-                border: '1px solid var(--md-sys-color-outline-variant)',
-                background: 'var(--md-sys-color-surface)',
-                color: 'var(--md-sys-color-on-surface)',
-                fontSize: 13,
-              }}
-            >
-              <option value="smooth">Smooth Pulse (Scale)</option>
-              <option value="heartbeat">Heartbeat (Lub-Dub Double Thump)</option>
-              <option value="glow">Neon Glow Flash</option>
-              <option value="bounce">Gentle Bounce</option>
-              <option value="none">Static (No Animation)</option>
-            </select>
-          </div>
-
-          <div>
-            <label style={{ display: 'block', fontSize: 12, color: 'var(--md-sys-color-on-surface-variant)', marginBottom: 4 }}>
-              Number Change Animation
-            </label>
-            <select
-              value={newWidgetNumberAnimation}
-              onChange={(e) => setNewWidgetNumberAnimation(e.target.value as WidgetNumberAnimation)}
-              style={{
-                width: '100%',
-                padding: '9px 12px',
-                borderRadius: 10,
-                border: '1px solid var(--md-sys-color-outline-variant)',
-                background: 'var(--md-sys-color-surface)',
-                color: 'var(--md-sys-color-on-surface)',
-                fontSize: 13,
-              }}
-            >
-              <option value="pop">Pop / Scale Bounce</option>
-              <option value="fade">Subtle Fade</option>
-              <option value="slide">Slide Up</option>
-              <option value="none">Instant (No Transition)</option>
-            </select>
-          </div>
-        </div>
-
-        {/* Checkbox Toggles Row */}
-        <div
-          style={{
-            display: 'flex',
-            flexWrap: 'wrap',
-            gap: 16,
-            alignItems: 'center',
-            marginBottom: 14,
-            padding: '10px 14px',
-            borderRadius: 10,
-            background: 'rgba(255,255,255,0.03)',
-            border: '1px solid rgba(255,255,255,0.06)',
-          }}
-        >
-          <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12.5, cursor: 'pointer' }}>
-            <input
-              type="checkbox"
-              checked={newWidgetAutoScale}
-              onChange={(e) => setNewWidgetAutoScale(e.target.checked)}
-            />
-            Auto-Scale to Window (Responsive 720p/1080p/4K)
-          </label>
-          <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12.5, cursor: 'pointer' }}>
-            <input
-              type="checkbox"
-              checked={newWidgetShowIcon}
-              onChange={(e) => setNewWidgetShowIcon(e.target.checked)}
-            />
-            Show Icon
-          </label>
-          <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12.5, cursor: 'pointer' }}>
-            <input
-              type="checkbox"
-              checked={newWidgetShowLabel}
-              onChange={(e) => setNewWidgetShowLabel(e.target.checked)}
-            />
-            Show BPM Label
-          </label>
-          <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12.5, cursor: 'pointer' }}>
-            <input
-              type="checkbox"
-              checked={newWidgetShowBattery}
-              onChange={(e) => setNewWidgetShowBattery(e.target.checked)}
-            />
-            Show Battery % (e.g. 90%)
-          </label>
-          <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12.5, cursor: 'pointer' }}>
-            <input
-              type="checkbox"
-              checked={newWidgetUseRangeColors}
-              onChange={(e) => setNewWidgetUseRangeColors(e.target.checked)}
-            />
-            Dynamic Zone Colors (Green/Orange/Red)
-          </label>
-        </div>
-
-        {/* Custom CSS and Create Button Row */}
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center', marginBottom: 14 }}>
-          <input
-            type="text"
-            value={newWidgetCss}
-            onChange={(e) => setNewWidgetCss(e.target.value)}
-            placeholder="Optional custom CSS (e.g. text-shadow: 0 0 12px #00E5FF;)"
-            style={{
-              flex: 1,
-              minWidth: 200,
-              padding: '9px 12px',
-              borderRadius: 10,
-              border: '1px solid var(--md-sys-color-outline-variant)',
-              background: 'var(--md-sys-color-surface)',
-              color: 'var(--md-sys-color-on-surface)',
-              fontSize: 13,
-            }}
-          />
-          <button
-            type="button"
-            className="m3-btn-filled"
-            onClick={handleCreateWidget}
-          >
-            <span className="material-symbols-rounded" style={{ fontSize: 18 }}>
-              add_to_queue
-            </span>
-            Create Overlay
-          </button>
-        </div>
-
-        {widgets.length === 0 ? (
-          <div
-            style={{
-              padding: 16,
-              borderRadius: 12,
-              background: 'rgba(255,255,255,0.03)',
-              border: '1px dashed var(--md-sys-color-outline-variant)',
-              color: 'var(--md-sys-color-on-surface-variant)',
-              fontSize: 13,
-              textAlign: 'center',
-            }}
-          >
-            No broadcast overlays created yet. Fill out the fields above and click &quot;Create Overlay&quot; to generate an OBS Browser Source link.
-          </div>
-        ) : (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-            {widgets.map((w) => {
-              const overlayUrl = `${window.location.origin}/widget/view/${w.id}`;
-              const wIcon = renderWidgetIcon(w.configuration || {}, w.configuration?.text_color || '#FFFFFF');
-              return (
-                <div
-                  key={w.id}
-                  style={{
-                    display: 'flex',
-                    flexWrap: 'wrap',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    gap: 10,
-                    padding: '10px 14px',
-                    borderRadius: 12,
-                    background: 'var(--md-sys-color-surface)',
-                    border: '1px solid rgba(255,255,255,0.06)',
-                  }}
-                >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                    <div style={{ fontSize: 20 }}>{wIcon}</div>
-                    <div>
-                      <div style={{ fontWeight: 700, fontSize: 14 }}>{w.name}</div>
-                      <div
-                        style={{
-                          fontSize: 11.5,
-                          fontFamily: 'monospace',
-                          color: 'var(--md-sys-color-outline)',
-                          marginTop: 2,
-                        }}
-                      >
-                        {overlayUrl}
-                      </div>
-                    </div>
+              >
+                <div>
+                  <div style={{ fontSize: 11, color: 'var(--md-sys-color-outline)', fontWeight: 600 }}>
+                    Session Min
                   </div>
-                  <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-                    <button
-                      type="button"
-                      className="m3-btn-tonal"
-                      onClick={() => handleCopyWidgetUrl(w.id)}
-                      style={{ padding: '6px 12px', fontSize: 12 }}
-                    >
-                      <span className="material-symbols-rounded" style={{ fontSize: 16 }}>
-                        content_copy
-                      </span>
-                      Copy OBS URL
-                    </button>
-                    <a
-                      href={overlayUrl}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="m3-btn-outlined"
-                      style={{
-                        padding: '6px 12px',
-                        fontSize: 12,
-                        textDecoration: 'none',
-                      }}
-                    >
-                      Preview
-                    </a>
-                    <button
-                      type="button"
-                      className="m3-icon-btn"
-                      onClick={() => handleDeleteWidget(w.id)}
-                      style={{ color: 'var(--md-sys-color-error)' }}
-                      title="Delete Overlay Widget"
-                    >
-                      <span className="material-symbols-rounded" style={{ fontSize: 18 }}>
-                        delete
-                      </span>
-                    </button>
+                  <div style={{ fontSize: 16, fontWeight: 700, fontVariantNumeric: 'tabular-nums', marginTop: 2 }}>
+                    {minBpm ?? '--'}
                   </div>
                 </div>
-              );
-            })}
-          </div>
-        )}
-      </div>
+                <div>
+                  <div style={{ fontSize: 11, color: 'var(--md-sys-color-outline)', fontWeight: 600 }}>
+                    Session Avg
+                  </div>
+                  <div style={{ fontSize: 16, fontWeight: 700, fontVariantNumeric: 'tabular-nums', marginTop: 2 }}>
+                    {avgBpm ?? '--'}
+                  </div>
+                </div>
+                <div>
+                  <div style={{ fontSize: 11, color: 'var(--md-sys-color-outline)', fontWeight: 600 }}>
+                    Session Max
+                  </div>
+                  <div style={{ fontSize: 16, fontWeight: 700, fontVariantNumeric: 'tabular-nums', marginTop: 2 }}>
+                    {maxBpm ?? '--'}
+                  </div>
+                </div>
+              </div>
+            </div>
 
-      {/* Downstream Session Bridge (Session ID Only) */}
-      <div className="m3-card">
-        <div
-          style={{
-            display: 'flex',
-            flexWrap: 'wrap',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: 10,
-            marginBottom: 8,
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            <span
-              className="material-symbols-rounded"
-              style={{ color: 'var(--md-sys-color-primary)' }}
+            {/* Real-Time Waveform Card */}
+            <div
+              className="m3-card"
+              style={{
+                display: 'flex',
+                flexDirection: 'column',
+                justifyContent: 'space-between',
+                padding: 20,
+              }}
             >
-              cell_tower
-            </span>
-            <div>
-              <h3 style={{ margin: 0, fontSize: 16, fontWeight: 700 }}>
-                External Session ID Bridge (Downstream)
-              </h3>
-              <p
+              <div
                 style={{
-                  margin: '2px 0 0 0',
-                  fontSize: 12.5,
-                  color: 'var(--md-sys-color-on-surface-variant)',
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  marginBottom: 12,
                 }}
               >
-                Pull live heart rate using only a short Device / Session ID (3–8 characters or full share link)
-              </p>
+                <span style={{ fontWeight: 700, fontSize: 15 }}>Real-Time Telemetry Stream</span>
+                <span
+                  style={{
+                    fontSize: 12,
+                    fontWeight: 600,
+                    color: isLive ? '#66BB6A' : 'var(--md-sys-color-outline)',
+                  }}
+                >
+                  {samples.length > 0 ? `${samples.length} samples` : '60s rolling window'}
+                </span>
+              </div>
+
+              {samples.length < 2 ? (
+                <div
+                  style={{
+                    height: 168,
+                    display: 'flex',
+                    flexDirection: 'column',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: 6,
+                    color: 'var(--md-sys-color-outline)',
+                    fontSize: 13,
+                    background: 'var(--md-sys-color-surface)',
+                    border: '1px dashed var(--md-sys-color-outline-variant)',
+                    borderRadius: 12,
+                  }}
+                >
+                  <span className="material-symbols-rounded" style={{ fontSize: 24, opacity: 0.7 }}>
+                    vital_signs
+                  </span>
+                  <span>Waiting for wearable heart rate telemetry...</span>
+                </div>
+              ) : (
+                <svg
+                  viewBox={`0 0 ${chartWidth} ${chartHeight}`}
+                  style={{
+                    width: '100%',
+                    height: 168,
+                    background: 'var(--md-sys-color-surface)',
+                    border: '1px solid var(--md-sys-color-outline-variant)',
+                    borderRadius: 12,
+                  }}
+                >
+                  <defs>
+                    <linearGradient id="hrGrad" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="0%" stopColor={zone.color} stopOpacity="0.4" />
+                      <stop offset="100%" stopColor={zone.color} stopOpacity="0.0" />
+                    </linearGradient>
+                  </defs>
+                  {[60, 100, 140].map((refBpm) => {
+                    const y = chartHeight - ((refBpm - 50) / 130) * (chartHeight - 28) - 14;
+                    return (
+                      <line
+                        key={refBpm}
+                        x1="0"
+                        y1={y}
+                        x2={chartWidth}
+                        y2={y}
+                        stroke="rgba(255,255,255,0.06)"
+                        strokeDasharray="4 4"
+                      />
+                    );
+                  })}
+                  <polygon
+                    points={`0,${chartHeight} ${points} ${chartWidth},${chartHeight}`}
+                    fill="url(#hrGrad)"
+                  />
+                  <polyline
+                    fill="none"
+                    stroke={zone.color}
+                    strokeWidth="2.5"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    points={points}
+                  />
+                </svg>
+              )}
+
+              <div
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  fontSize: 11,
+                  color: 'var(--md-sys-color-outline)',
+                  marginTop: 8,
+                }}
+              >
+                <span>60s ago</span>
+                <span>Now</span>
+              </div>
             </div>
           </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <span
-              style={{
-                padding: '4px 10px',
-                borderRadius: 999,
-                fontSize: 11.5,
-                fontWeight: 700,
-                background: sessionBridgeActive
-                  ? 'rgba(102, 187, 106, 0.16)'
-                  : 'rgba(255, 255, 255, 0.06)',
-                color: sessionBridgeActive ? '#66BB6A' : 'var(--md-sys-color-outline)',
-              }}
-            >
-              {sessionBridgeActive
-                ? `● ${sessionBridgeStatus.toUpperCase()}`
-                : '○ DISCONNECTED'}
-            </span>
-            <div className="segmented-group">
-              <button
-                type="button"
-                className={`segmented-btn ${sessionBridgeMode === 'server' ? 'active' : ''}`}
-                onClick={() => setSessionBridgeMode('server')}
-                title="Backend maintains persistent connection and updates OBS overlays 24/7"
-              >
-                Server Bridge
-              </button>
-              <button
-                type="button"
-                className={`segmented-btn ${sessionBridgeMode === 'browser' ? 'active' : ''}`}
-                onClick={() => setSessionBridgeMode('browser')}
-                title="Browser connects directly via Phoenix WebSocket"
-              >
-                Browser Direct
-              </button>
+          {/* Telemetry Window Statistics */}
+          <div className="m3-card">
+            <div className="m3-section-header">
+              <div>
+                <h3 className="m3-section-title">
+                  <span className="material-symbols-rounded" style={{ color: 'var(--md-sys-color-primary)', fontSize: 20 }}>
+                    bar_chart
+                  </span>
+                  Telemetry Window Statistics
+                </h3>
+                <p className="m3-section-subtitle">
+                  Aggregated server heart rate range, active minutes, and estimated energy burn.
+                </p>
+              </div>
+              <div className="segmented-group">
+                {(['24h', '7d', '30d'] as const).map((r) => (
+                  <button
+                    key={r}
+                    type="button"
+                    className={`segmented-btn ${statsRange === r ? 'active' : ''}`}
+                    onClick={() => setStatsRange(r)}
+                  >
+                    {r.toUpperCase()}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="telemetry-stats-grid">
+              <div className="m3-stat-tile">
+                <span className="m3-stat-tile-label">
+                  <span className="material-symbols-rounded" style={{ fontSize: 15, color: '#66BB6A' }}>
+                    south
+                  </span>
+                  Min BPM
+                </span>
+                <div className="m3-stat-tile-value">
+                  {serverStats?.minimum_beats_per_minute ?? 0}
+                  <span className="m3-stat-tile-unit">bpm</span>
+                </div>
+              </div>
+
+              <div className="m3-stat-tile">
+                <span className="m3-stat-tile-label">
+                  <span className="material-symbols-rounded" style={{ fontSize: 15, color: 'var(--md-sys-color-primary)' }}>
+                    monitoring
+                  </span>
+                  Average BPM
+                </span>
+                <div className="m3-stat-tile-value">
+                  {serverStats?.average_beats_per_minute ?? 0}
+                  <span className="m3-stat-tile-unit">bpm</span>
+                </div>
+              </div>
+
+              <div className="m3-stat-tile">
+                <span className="m3-stat-tile-label">
+                  <span className="material-symbols-rounded" style={{ fontSize: 15, color: '#EF5350' }}>
+                    north
+                  </span>
+                  Max BPM
+                </span>
+                <div className="m3-stat-tile-value">
+                  {serverStats?.maximum_beats_per_minute ?? 0}
+                  <span className="m3-stat-tile-unit">bpm</span>
+                </div>
+              </div>
+
+              <div className="m3-stat-tile">
+                <span className="m3-stat-tile-label">
+                  <span className="material-symbols-rounded" style={{ fontSize: 15, color: '#FFA726' }}>
+                    timer
+                  </span>
+                  Active Time
+                </span>
+                <div className="m3-stat-tile-value">
+                  {Math.round((serverStats?.ACTIVE_TIME_SECONDS ?? 0) / 60)}
+                  <span className="m3-stat-tile-unit">min</span>
+                </div>
+              </div>
+
+              <div className="m3-stat-tile">
+                <span className="m3-stat-tile-label">
+                  <span className="material-symbols-rounded" style={{ fontSize: 15, color: '#FF7043' }}>
+                    local_fire_department
+                  </span>
+                  Energy Burn
+                </span>
+                <div className="m3-stat-tile-value">
+                  {serverStats?.CALORIES_BURNED ?? 0}
+                  <span className="m3-stat-tile-unit">kcal</span>
+                </div>
+              </div>
             </div>
           </div>
-        </div>
+        </>
+      )}
 
-        <div
-          style={{
-            marginTop: 12,
-          }}
-        >
-          <label
-            style={{
-              display: 'block',
-              fontSize: 12,
-              color: 'var(--md-sys-color-on-surface-variant)',
-              marginBottom: 6,
-            }}
-          >
-            Session ID or Share URL
-          </label>
-          <input
-            type="text"
-            value={sessionBridgeId}
-            onChange={(e) => setSessionBridgeId(e.target.value)}
-            placeholder="e.g. 1234, AB12CD, or session share link"
-            style={{
-              width: '100%',
-              padding: '9px 12px',
-              borderRadius: 10,
-              border: '1px solid var(--md-sys-color-outline-variant)',
-              background: 'var(--md-sys-color-surface)',
-              color: 'var(--md-sys-color-on-surface)',
-              fontSize: 14,
-              fontWeight: 600,
-            }}
-          />
-        </div>
-
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, marginTop: 12 }}>
-          {!sessionBridgeActive ? (
-            <button
-              type="button"
-              className="m3-btn-filled"
-              onClick={() => void handleStartSessionBridge()}
-              disabled={!sessionBridgeId.trim()}
-            >
-              <span className="material-symbols-rounded" style={{ fontSize: 18 }}>
-                bolt
-              </span>
-              Connect Session ID
-            </button>
-          ) : (
-            <button
-              type="button"
-              className="m3-btn-outlined"
-              onClick={() => void handleStopSessionBridge()}
-            >
-              <span className="material-symbols-rounded" style={{ fontSize: 18 }}>
-                link_off
-              </span>
-              Disconnect Session
-            </button>
+      {/* SUB-TAB 2: OBS OVERLAYS STUDIO */}
+      {activeSubTab === 'overlays' && (
+        <>
+          {widgetNotice && (
+            <div className="m3-banner m3-banner-success">
+              <span className="material-symbols-rounded" style={{ fontSize: 17 }}>check_circle</span>
+              <span>{widgetNotice}</span>
+            </div>
           )}
-        </div>
 
-        {sessionBridgeNotice && (
-          <div
-            style={{
-              marginTop: 10,
-              fontSize: 12.5,
-              color: 'var(--md-sys-color-primary)',
-              fontWeight: 600,
-            }}
-          >
-            {sessionBridgeNotice}
-          </div>
-        )}
-      </div>
-
-      {/* Wear OS Standalone Watch Pairing */}
-      <div className="m3-card">
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 8 }}>
-          <span className="material-symbols-rounded" style={{ color: 'var(--md-sys-color-primary)' }}>
-            watch
-          </span>
-          <h3 style={{ margin: 0, fontSize: 16, fontWeight: 700 }}>
-            Pair Wear OS Watch (Wear OS Smartwatch)
-          </h3>
-        </div>
-        <p style={{ margin: '0 0 12px 0', fontSize: 12.5, color: 'var(--md-sys-color-on-surface-variant)' }}>
-          Open Pawsitive WatchApp on your Wear OS watch, tap <strong>Pair with Code</strong>, and enter the 6-digit code below to automatically transfer your server URL and a scoped telemetry token.
-        </p>
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center' }}>
-          <input
-            type="text"
-            maxLength={6}
-            value={watchPairCode}
-            onChange={(e) => setWatchPairCode(e.target.value.replace(/\D/g, ''))}
-            placeholder="6-digit watch code (e.g. 482910)"
-            style={{
-              width: 220,
-              padding: '9px 14px',
-              borderRadius: 10,
-              border: '1px solid var(--md-sys-color-outline-variant)',
-              background: 'var(--md-sys-color-surface)',
-              color: 'var(--md-sys-color-on-surface)',
-              fontSize: 15,
-              fontWeight: 700,
-              letterSpacing: 3,
-            }}
-          />
-          <button
-            type="button"
-            className="m3-btn-filled"
-            onClick={handleApproveWatchCode}
-            disabled={watchPairCode.trim().length !== 6}
-          >
-            <span className="material-symbols-rounded" style={{ fontSize: 18 }}>
-              link
-            </span>
-            Approve Watch
-          </button>
-        </div>
-        {watchPairNotice && (
-          <div style={{ marginTop: 10, fontSize: 12.5, color: 'var(--md-sys-color-primary)', fontWeight: 600 }}>
-            {watchPairNotice}
-          </div>
-        )}
-      </div>
-
-      {/* Wearable Stream Endpoint Configuration */}
-      <div className="m3-card">
-        <h3 style={{ margin: '0 0 12px 0', fontSize: 16, fontWeight: 700 }}>
-          Wearable Stream Configuration
-        </h3>
-        <div
-          style={{
-            display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))',
-            gap: 12,
-          }}
-        >
-          <div>
-            <label
+          {createdOverlay && (
+            <div
+              className="m3-card"
               style={{
-                display: 'block',
-                fontSize: 12,
-                color: 'var(--md-sys-color-on-surface-variant)',
-                marginBottom: 6,
+                borderColor: 'rgba(102, 187, 106, 0.35)',
+                background: 'rgba(102, 187, 106, 0.08)',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 10,
               }}
             >
-              WebSocket Stream URL (v1 or v2)
-            </label>
-            <input
-              type="text"
-              value={wsUrl}
-              onChange={(e) => setWsUrl(e.target.value)}
-              placeholder="wss://<stream-host>/api/v2/data/real_time"
-              style={{
-                width: '100%',
-                padding: '10px 12px',
-                borderRadius: 12,
-                border: '1px solid var(--md-sys-color-outline-variant)',
-                background: 'var(--md-sys-color-surface)',
-                color: 'var(--md-sys-color-on-surface)',
-                fontSize: 13,
-                outline: 'none',
-              }}
-            />
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+                <span style={{ fontWeight: 700, fontSize: 14, color: '#81C784', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                  <span className="material-symbols-rounded" style={{ fontSize: 18 }}>check_circle</span>
+                  Overlay Ready: {createdOverlay.name}
+                </span>
+                <button
+                  type="button"
+                  className="m3-icon-btn"
+                  onClick={() => setCreatedOverlay(null)}
+                  title="Dismiss"
+                >
+                  <span className="material-symbols-rounded" style={{ fontSize: 18 }}>close</span>
+                </button>
+              </div>
+              <div
+                style={{
+                  fontFamily: 'monospace',
+                  fontSize: 12.5,
+                  padding: '8px 12px',
+                  background: 'rgba(0,0,0,0.3)',
+                  borderRadius: 8,
+                  wordBreak: 'break-all',
+                  userSelect: 'all',
+                }}
+              >
+                {createdOverlay.url}
+              </div>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                <button
+                  type="button"
+                  className="m3-btn-filled"
+                  onClick={() => void handleCopyWidgetUrl(createdOverlay.id)}
+                >
+                  <span className="material-symbols-rounded" style={{ fontSize: 16 }}>content_copy</span>
+                  Copy OBS URL
+                </button>
+                <a
+                  href={createdOverlay.url}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="m3-btn-outlined"
+                  style={{ textDecoration: 'none' }}
+                >
+                  <span className="material-symbols-rounded" style={{ fontSize: 16 }}>open_in_new</span>
+                  Open Preview
+                </a>
+                <span style={{ fontSize: 12, color: 'var(--md-sys-color-on-surface-variant)' }}>
+                  Recommended OBS Browser Source: 1920×1080 (canvas alignment) or 400×140 (compact).
+                </span>
+              </div>
+            </div>
+          )}
+
+          {/* Split 2-Column Studio: Sticky Live Preview + Grouped Controls */}
+          <div className="overlay-studio-grid">
+            {/* Left: Sticky Live Preview & Presets */}
+            <div className="m3-card overlay-studio-preview" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+                <h3 className="m3-section-title" style={{ fontSize: 15 }}>
+                  <span className="material-symbols-rounded" style={{ color: 'var(--md-sys-color-primary)', fontSize: 18 }}>
+                    visibility
+                  </span>
+                  Live Overlay Preview
+                </h3>
+                <span style={{ fontSize: 11.5, color: 'var(--md-sys-color-outline)' }}>
+                  Transparent in OBS
+                </span>
+              </div>
+
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  minHeight: 170,
+                  padding: '20px 24px',
+                  borderRadius: 14,
+                  background: 'repeating-conic-gradient(#1b1b22 0% 25%, #25252f 0% 50%) 50% / 18px 18px',
+                  border: '1px solid var(--md-sys-color-outline-variant)',
+                  overflow: 'hidden',
+                }}
+              >
+                <style>{getAnimationKeyframes(newWidgetCss)}</style>
+                <div
+                  className="telemetry-widget-overlay"
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '0.25em',
+                    padding: '0.2em 0.35em',
+                    fontSize: `${Math.min(newWidgetFontSize, 110)}px`,
+                    fontFamily: 'Inter, system-ui, sans-serif',
+                    color: previewActiveColor,
+                    userSelect: 'none',
+                  }}
+                >
+                  {newWidgetShowIcon && (
+                    <span
+                      className="telemetry-widget-heart"
+                      style={{
+                        display: 'inline-block',
+                        animation: previewBeatCss,
+                        filter: 'drop-shadow(0 2px 8px rgba(0,0,0,0.45))',
+                      }}
+                    >
+                      {renderWidgetIcon(livePreviewCfg, previewActiveColor, '0.95em')}
+                    </span>
+                  )}
+                  <div style={{ display: 'flex', alignItems: 'baseline', gap: '0.15em' }}>
+                    <span
+                      key={previewAnimKey}
+                      className="telemetry-widget-bpm"
+                      style={{
+                        fontSize: '1em',
+                        fontWeight: 800,
+                        lineHeight: 1,
+                        display: 'inline-block',
+                        textShadow: '0 2px 10px rgba(0,0,0,0.55)',
+                        animation: previewNumAnimCss,
+                      }}
+                    >
+                      {previewBpm}
+                    </span>
+                    {newWidgetShowLabel && (
+                      <span
+                        className="telemetry-widget-label"
+                        style={{
+                          fontSize: '0.34em',
+                          fontWeight: 700,
+                          opacity: 0.88,
+                          textShadow: '0 1px 6px rgba(0,0,0,0.5)',
+                        }}
+                      >
+                        BPM
+                      </span>
+                    )}
+                  </div>
+                  {newWidgetShowBattery && (
+                    <span
+                      className="telemetry-widget-battery"
+                      style={{
+                        fontSize: '0.26em',
+                        opacity: 0.75,
+                        fontWeight: 600,
+                      }}
+                    >
+                      90%
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              {/* Test Pulse Controls */}
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+                <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--md-sys-color-on-surface-variant)' }}>
+                  Test Pulse
+                </span>
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                  {[72, 98, 134, 162].map((testVal) => (
+                    <button
+                      key={testVal}
+                      type="button"
+                      className={`m3-chip ${previewBpm === testVal ? 'selected' : ''}`}
+                      style={{ padding: '4px 10px', fontSize: 11.5 }}
+                      onClick={() => handleUpdatePreviewBpm(testVal)}
+                    >
+                      {testVal}
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    className="m3-chip"
+                    style={{ padding: '4px 10px', fontSize: 11.5 }}
+                    onClick={() => handleUpdatePreviewBpm(65 + Math.floor(Math.random() * 95))}
+                    title="Simulate random BPM change"
+                  >
+                    <span className="material-symbols-rounded" style={{ fontSize: 14 }}>casino</span>
+                    Random
+                  </button>
+                </div>
+              </div>
+
+              {/* Clean Color-Dot Style Presets (Zero Emojis) */}
+              <div style={{ paddingTop: 12, borderTop: '1px solid var(--md-sys-color-outline-variant)' }}>
+                <span className="m3-field-label" style={{ marginBottom: 8 }}>
+                  Style Presets
+                </span>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                  {OVERLAY_PRESETS.map((preset) => (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      className="m3-chip"
+                      style={{ padding: '5px 10px', fontSize: 12 }}
+                      onClick={() => applyThemePreset(preset)}
+                    >
+                      <span
+                        style={{
+                          width: 9,
+                          height: 9,
+                          borderRadius: '50%',
+                          background: preset.swatch,
+                          border: '1px solid rgba(255,255,255,0.25)',
+                          flexShrink: 0,
+                        }}
+                      />
+                      {preset.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            {/* Right: Overlay Configuration Form */}
+            <div className="m3-card" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+              <div className="m3-section-header" style={{ marginBottom: 0 }}>
+                <div>
+                  <h3 className="m3-section-title">
+                    <span className="material-symbols-rounded" style={{ color: 'var(--md-sys-color-primary)', fontSize: 20 }}>
+                      tune
+                    </span>
+                    Broadcast Widgets &amp; OBS Overlays
+                  </h3>
+                  <p className="m3-section-subtitle">
+                    Configure appearance, motion, and canvas alignment, then generate a public Browser Source URL.
+                  </p>
+                </div>
+              </div>
+
+              <div className="overlay-form-grid">
+                <div>
+                  <label className="m3-field-label">Overlay Name</label>
+                  <input
+                    type="text"
+                    value={newWidgetName}
+                    onChange={(e) => setNewWidgetName(e.target.value)}
+                    placeholder="Overlay name..."
+                    className="m3-input"
+                  />
+                </div>
+
+                <div>
+                  <label className="m3-field-label">Canvas Alignment</label>
+                  <select
+                    value={newWidgetAlignment}
+                    onChange={(e) => setNewWidgetAlignment(e.target.value as WidgetAlignment)}
+                    className="m3-select"
+                  >
+                    <option value="top-left">Top Left</option>
+                    <option value="top-right">Top Right</option>
+                    <option value="center">Center</option>
+                    <option value="bottom-left">Bottom Left</option>
+                    <option value="bottom-right">Bottom Right</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="m3-field-label">Font Size (16–360 px)</label>
+                  <input
+                    type="number"
+                    min={16}
+                    max={360}
+                    value={newWidgetFontSize}
+                    onChange={(e) =>
+                      setNewWidgetFontSize(Math.max(16, parseInt(e.target.value, 10) || 80))
+                    }
+                    className="m3-input"
+                  />
+                  <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', marginTop: 6 }}>
+                    {[48, 80, 112, 160, 220].map((size) => (
+                      <button
+                        key={size}
+                        type="button"
+                        className={`m3-chip ${newWidgetFontSize === size ? 'selected' : ''}`}
+                        style={{ padding: '2px 7px', fontSize: 11 }}
+                        onClick={() => setNewWidgetFontSize(size)}
+                      >
+                        {size}px
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div>
+                  <label className="m3-field-label">Base Color</label>
+                  <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                    <input
+                      type="color"
+                      value={newWidgetTextColor}
+                      onChange={(e) => setNewWidgetTextColor(e.target.value)}
+                      style={{
+                        width: 36,
+                        height: 36,
+                        border: 'none',
+                        borderRadius: 8,
+                        cursor: 'pointer',
+                        background: 'transparent',
+                        flexShrink: 0,
+                      }}
+                    />
+                    <input
+                      type="text"
+                      value={newWidgetTextColor}
+                      onChange={(e) => setNewWidgetTextColor(e.target.value)}
+                      placeholder="#FFFFFF"
+                      className="m3-input"
+                      style={{ fontFamily: 'monospace' }}
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="m3-field-label">Icon Symbol</label>
+                  <select
+                    value={newWidgetIconType}
+                    onChange={(e) => setNewWidgetIconType(e.target.value as WidgetIconType)}
+                    className="m3-select"
+                  >
+                    <option value="heart">Heart</option>
+                    <option value="vital_signs">Vital Signs Pulse</option>
+                    <option value="flame">Flame</option>
+                    <option value="bolt">Lightning Bolt</option>
+                    <option value="paw">Paw Print</option>
+                    <option value="ecg">ECG Wave</option>
+                    <option value="medical">Medical Cross</option>
+                    <option value="custom_emoji">Custom Emoji</option>
+                  </select>
+                </div>
+
+                {newWidgetIconType === 'custom_emoji' ? (
+                  <div>
+                    <label className="m3-field-label">Custom Emoji</label>
+                    <input
+                      type="text"
+                      value={newWidgetCustomEmoji}
+                      onChange={(e) => setNewWidgetCustomEmoji(e.target.value)}
+                      placeholder="Single emoji or glyph"
+                      className="m3-input"
+                    />
+                  </div>
+                ) : (
+                  <div>
+                    <label className="m3-field-label">Beat Animation</label>
+                    <select
+                      value={newWidgetBeatAnimation}
+                      onChange={(e) => setNewWidgetBeatAnimation(e.target.value as WidgetBeatAnimation)}
+                      className="m3-select"
+                    >
+                      <option value="smooth">Smooth Pulse</option>
+                      <option value="heartbeat">Lub-Dub Heartbeat</option>
+                      <option value="glow">Glow Pulse</option>
+                      <option value="bounce">Gentle Bounce</option>
+                      <option value="none">Static</option>
+                    </select>
+                  </div>
+                )}
+
+                {newWidgetIconType === 'custom_emoji' && (
+                  <div>
+                    <label className="m3-field-label">Beat Animation</label>
+                    <select
+                      value={newWidgetBeatAnimation}
+                      onChange={(e) => setNewWidgetBeatAnimation(e.target.value as WidgetBeatAnimation)}
+                      className="m3-select"
+                    >
+                      <option value="smooth">Smooth Pulse</option>
+                      <option value="heartbeat">Lub-Dub Heartbeat</option>
+                      <option value="glow">Glow Pulse</option>
+                      <option value="bounce">Gentle Bounce</option>
+                      <option value="none">Static</option>
+                    </select>
+                  </div>
+                )}
+
+                <div>
+                  <label className="m3-field-label">Number Transition</label>
+                  <select
+                    value={newWidgetNumberAnimation}
+                    onChange={(e) => setNewWidgetNumberAnimation(e.target.value as WidgetNumberAnimation)}
+                    className="m3-select"
+                  >
+                    <option value="pop">Pop Scale</option>
+                    <option value="fade">Subtle Fade</option>
+                    <option value="slide">Slide Up</option>
+                    <option value="none">Instant</option>
+                  </select>
+                </div>
+              </div>
+
+              {/* Display Options */}
+              <div>
+                <span className="m3-field-label" style={{ marginBottom: 8 }}>
+                  Display Options
+                </span>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                  <label className={`tag-chip ${newWidgetAutoScale ? 'selected' : ''}`} style={{ padding: '5px 10px', fontSize: 12 }}>
+                    <input
+                      type="checkbox"
+                      checked={newWidgetAutoScale}
+                      onChange={(e) => setNewWidgetAutoScale(e.target.checked)}
+                      style={{ accentColor: 'var(--md-sys-color-primary)', margin: 0 }}
+                    />
+                    Auto-Scale
+                  </label>
+                  <label className={`tag-chip ${newWidgetShowIcon ? 'selected' : ''}`} style={{ padding: '5px 10px', fontSize: 12 }}>
+                    <input
+                      type="checkbox"
+                      checked={newWidgetShowIcon}
+                      onChange={(e) => setNewWidgetShowIcon(e.target.checked)}
+                      style={{ accentColor: 'var(--md-sys-color-primary)', margin: 0 }}
+                    />
+                    Show Icon
+                  </label>
+                  <label className={`tag-chip ${newWidgetShowLabel ? 'selected' : ''}`} style={{ padding: '5px 10px', fontSize: 12 }}>
+                    <input
+                      type="checkbox"
+                      checked={newWidgetShowLabel}
+                      onChange={(e) => setNewWidgetShowLabel(e.target.checked)}
+                      style={{ accentColor: 'var(--md-sys-color-primary)', margin: 0 }}
+                    />
+                    Show BPM Label
+                  </label>
+                  <label className={`tag-chip ${newWidgetShowBattery ? 'selected' : ''}`} style={{ padding: '5px 10px', fontSize: 12 }}>
+                    <input
+                      type="checkbox"
+                      checked={newWidgetShowBattery}
+                      onChange={(e) => setNewWidgetShowBattery(e.target.checked)}
+                      style={{ accentColor: 'var(--md-sys-color-primary)', margin: 0 }}
+                    />
+                    Show Battery % (e.g. 90%)
+                  </label>
+                  <label className={`tag-chip ${newWidgetUseRangeColors ? 'selected' : ''}`} style={{ padding: '5px 10px', fontSize: 12 }}>
+                    <input
+                      type="checkbox"
+                      checked={newWidgetUseRangeColors}
+                      onChange={(e) => setNewWidgetUseRangeColors(e.target.checked)}
+                      style={{ accentColor: 'var(--md-sys-color-primary)', margin: 0 }}
+                    />
+                    Dynamic Zone Colors
+                  </label>
+                </div>
+              </div>
+
+              {/* Collapsible Custom CSS + Submit Footer */}
+              <div style={{ paddingTop: 12, borderTop: '1px solid var(--md-sys-color-outline-variant)', display: 'flex', flexDirection: 'column', gap: 12 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    className="m3-btn-outlined"
+                    style={{ padding: '6px 12px', fontSize: 12 }}
+                    onClick={() => setShowCustomCss((v) => !v)}
+                  >
+                    <span className="material-symbols-rounded" style={{ fontSize: 16 }}>code</span>
+                    {showCustomCss ? 'Hide Custom CSS' : 'Custom CSS'}
+                  </button>
+
+                  <button
+                    type="button"
+                    className="m3-btn-filled"
+                    onClick={() => void handleCreateWidget()}
+                    disabled={!newWidgetName.trim()}
+                  >
+                    <span className="material-symbols-rounded" style={{ fontSize: 18 }}>add_to_queue</span>
+                    Create Overlay
+                  </button>
+                </div>
+
+                {showCustomCss && (
+                  <div>
+                    <label className="m3-field-label">Optional Custom CSS Rules</label>
+                    <input
+                      type="text"
+                      value={newWidgetCss}
+                      onChange={(e) => setNewWidgetCss(e.target.value)}
+                      placeholder="e.g. text-shadow: 0 0 12px #00E5FF;"
+                      className="m3-input"
+                      style={{ fontFamily: 'monospace' }}
+                    />
+                  </div>
+                )}
+              </div>
+            </div>
           </div>
-          <div>
-            <label
-              style={{
-                display: 'block',
-                fontSize: 12,
-                color: 'var(--md-sys-color-on-surface-variant)',
-                marginBottom: 6,
-              }}
-            >
-              Client API Token / Scoped Access Token
-            </label>
-            <input
-              type="password"
-              value={apiToken}
-              onChange={(e) => setApiToken(e.target.value)}
-              placeholder="paw_pat_... or bearer JWT"
-              style={{
-                width: '100%',
-                padding: '10px 12px',
-                borderRadius: 12,
-                border: '1px solid var(--md-sys-color-outline-variant)',
-                background: 'var(--md-sys-color-surface)',
-                color: 'var(--md-sys-color-on-surface)',
-                fontSize: 13,
-                outline: 'none',
-              }}
-            />
+
+          {/* Saved Overlays List */}
+          <div className="m3-card">
+            <div className="m3-section-header" style={{ marginBottom: 12 }}>
+              <h3 className="m3-section-title" style={{ fontSize: 15 }}>
+                <span className="material-symbols-rounded" style={{ color: 'var(--md-sys-color-primary)', fontSize: 18 }}>
+                  widgets
+                </span>
+                Saved Overlays ({widgets.length})
+              </h3>
+            </div>
+
+            {widgets.length === 0 ? (
+              <div
+                className="m3-surface-inset"
+                style={{
+                  borderStyle: 'dashed',
+                  color: 'var(--md-sys-color-on-surface-variant)',
+                  fontSize: 13,
+                  textAlign: 'center',
+                }}
+              >
+                No overlays created yet. Configure one above and click &quot;Create Overlay&quot;.
+              </div>
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                {widgets.map((w) => {
+                  const overlayUrl = `${window.location.origin}/widget/view/${w.id}`;
+                  const wIcon = renderWidgetIcon(
+                    w.configuration || {},
+                    w.configuration?.text_color || '#FFFFFF',
+                    20,
+                  );
+                  return (
+                    <div
+                      key={w.id}
+                      className="m3-surface-inset"
+                      style={{
+                        display: 'flex',
+                        flexWrap: 'wrap',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: 10,
+                        padding: '10px 14px',
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
+                        <div style={{ fontSize: 20, flexShrink: 0 }}>{wIcon}</div>
+                        <div style={{ minWidth: 0 }}>
+                          <div style={{ fontWeight: 700, fontSize: 14 }}>{w.name}</div>
+                          <div
+                            style={{
+                              fontSize: 11.5,
+                              fontFamily: 'monospace',
+                              color: 'var(--md-sys-color-outline)',
+                              marginTop: 2,
+                              overflow: 'hidden',
+                              textOverflow: 'ellipsis',
+                            }}
+                          >
+                            {overlayUrl}
+                          </div>
+                        </div>
+                      </div>
+                      <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                        <button
+                          type="button"
+                          className="m3-btn-tonal"
+                          onClick={() => void handleCopyWidgetUrl(w.id)}
+                          style={{ padding: '6px 12px', fontSize: 12 }}
+                        >
+                          <span className="material-symbols-rounded" style={{ fontSize: 16 }}>
+                            content_copy
+                          </span>
+                          Copy URL
+                        </button>
+                        <a
+                          href={overlayUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="m3-btn-outlined"
+                          style={{ padding: '6px 12px', fontSize: 12, textDecoration: 'none' }}
+                        >
+                          Preview
+                        </a>
+                        <button
+                          type="button"
+                          className="m3-icon-btn"
+                          onClick={() => void handleDeleteWidget(w.id)}
+                          style={{ color: 'var(--md-sys-color-error)' }}
+                          title="Delete Overlay"
+                        >
+                          <span className="material-symbols-rounded" style={{ fontSize: 18 }}>
+                            delete
+                          </span>
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
-        </div>
-      </div>
+        </>
+      )}
     </div>
   );
 };
