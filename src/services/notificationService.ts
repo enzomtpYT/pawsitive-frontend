@@ -57,7 +57,7 @@ class NotificationService {
    */
   startScheduler(
     getReminders: () => Promise<Reminder[]>,
-    onOpenToday: () => void,
+    onOpenDate: (dateKey: string) => void,
     hasEntryForDate?: (dateKey: string) => Promise<boolean>,
     onNudgeFired?: (dateKey: string) => void,
   ): () => void {
@@ -103,7 +103,7 @@ class NotificationService {
             if (notif) {
               notif.onclick = () => {
                 window.focus();
-                onOpenToday();
+                onOpenDate(yKey);
                 notif.close();
               };
             }
@@ -126,15 +126,16 @@ class NotificationService {
             localStorage.setItem(fireStorageKey, String(Date.now()));
             this.channel?.postMessage({ type: 'reminder_fired', fireKey: fireStorageKey });
 
+            const assignedDateKey = dateKey;
             const notif = this.sendNotification(rem.title || 'Daily Reminder', {
               body: rem.body || 'How was your day today? Log your mood in Pawsitive.',
-              tag: `pawsitive-reminder-${rem.id}`,
+              tag: `pawsitive-reminder-${rem.id}-${assignedDateKey}`,
             });
 
             if (notif) {
               notif.onclick = () => {
                 window.focus();
-                onOpenToday();
+                onOpenDate(assignedDateKey);
                 notif.close();
               };
             }

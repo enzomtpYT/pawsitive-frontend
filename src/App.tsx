@@ -337,8 +337,8 @@ export const App: React.FC = () => {
     if (widgetMatch || !user) return;
     const stopScheduler = NotificationServiceInstance.startScheduler(
       async () => LocalDatabase.getReminders(false),
-      () => {
-        setSelectedDate(todayStr);
+      (dateKey) => {
+        setSelectedDate(dateKey);
         setDrawerOpen(true);
       },
       async (dateKey) => {
@@ -352,7 +352,7 @@ export const App: React.FC = () => {
     return () => {
       stopScheduler();
     };
-  }, [widgetMatch, user, todayStr, handleNudgeFired]);
+  }, [widgetMatch, user, handleNudgeFired]);
 
   /** Consume synced nudge-fires into local dedupe keys (cross-device guard). */
   useEffect(() => {
