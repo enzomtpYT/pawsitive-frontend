@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { format } from 'date-fns';
 import '@material/web/button/filled-button.js';
 import '@material/web/button/filled-tonal-button.js';
@@ -25,8 +25,11 @@ import { resolvePalette } from './theme/palettes';
 import { AuthGate } from './components/AuthGate';
 import { CalendarView } from './components/CalendarView';
 import { DiaryView } from './components/DiaryView';
-import { StatsView } from './components/StatsView';
 import { HeartRateView, WidgetOverlayView } from './components/HeartRateView';
+
+const StatsView = lazy(() =>
+  import('./components/StatsView').then((m) => ({ default: m.StatsView })),
+);
 import { SettingsView } from './components/SettingsView';
 import { VaultUnlockModal } from './components/VaultUnlockModal';
 import { DayDetailPanel } from './components/DayDetailPanel';
@@ -590,7 +593,21 @@ export const App: React.FC = () => {
             )}
 
             {activeTab === 'stats' && (
-              <StatsView entries={entries} palette={activePalette} />
+              <Suspense
+                fallback={
+                  <div className="m3-card" style={{ padding: 24, textAlign: 'center', fontSize: 13, color: 'var(--md-sys-color-on-surface-variant)' }}>
+                    Loading analytics studio...
+                  </div>
+                }
+              >
+                <StatsView
+                  entries={entries}
+                  palette={activePalette}
+                  categories={categories}
+                  tags={tags}
+                  onSelectDate={handleSelectDate}
+                />
+              </Suspense>
             )}
 
             {activeTab === 'heart_rate' && <HeartRateView />}
