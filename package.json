@@ -19,7 +19,6 @@
     ]
   },
   "dependencies": {
-    "@material/web": "^2.2.0",
     "date-fns": "^4.1.0",
     "dompurify": "^3.4.17",
     "echarts": "^6.1.0",

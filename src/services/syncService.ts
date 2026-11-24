@@ -45,33 +45,38 @@ export const SyncService = {
     };
 
     try {
-      // 1. Gather dirty local records (or all records when forceFullPull is requested)
-      const allEntries = await LocalDatabase.getAllEntries(true);
+      // 1. Gather dirty local records in parallel (or all records when forceFullPull is requested)
+      const [
+        allEntries,
+        allCategories,
+        allTags,
+        allPalettes,
+        allReminders,
+        settings,
+      ] = await Promise.all([
+        LocalDatabase.getAllEntries(true),
+        LocalDatabase.getCategories(true),
+        LocalDatabase.getTags(true),
+        LocalDatabase.getCustomPalettes(true),
+        LocalDatabase.getReminders(true),
+        LocalDatabase.getSettings(),
+      ]);
+
       const unsyncedEntries = forceFullPull
         ? allEntries
         : allEntries.filter((e) => !e.is_synced);
-
-      const allCategories = await LocalDatabase.getCategories(true);
       const unsyncedCategories = forceFullPull
         ? allCategories
         : allCategories.filter((c) => !c.is_synced);
-
-      const allTags = await LocalDatabase.getTags(true);
       const unsyncedTags = forceFullPull ? allTags : allTags.filter((t) => !t.is_synced);
-
-      const allPalettes = await LocalDatabase.getCustomPalettes(true);
       const unsyncedPalettes = forceFullPull
         ? allPalettes
         : allPalettes.filter((p) => !p.is_synced);
-
-      const allReminders = await LocalDatabase.getReminders(true);
       const unsyncedReminders = forceFullPull
         ? allReminders
         : allReminders.filter((r) => !r.is_synced);
-
-      const settings = await LocalDatabase.getSettings();
       const unsyncedSettings =
-         settings.is_synced === false || (forceFullPull && settings.updated_at > 0)
+        settings.is_synced === false || (forceFullPull && settings.updated_at > 0)
           ? settings
           : null;
 
@@ -196,47 +201,53 @@ export const SyncService = {
         server_timestamp?: number;
       };
 
-      let pulledEntriesCount = 0;
       const blockedEncrypted: DayEntry[] = [];
-      for (const entry of pullData.entries ?? []) {
-        if (entry.is_encrypted && entry.payload) {
-          if (!E2eeService.isUnlocked) {
-            blockedEncrypted.push(entry);
-            continue; // Vault locked: leave local plaintext untouched
-          }
-          try {
-            const decryptedJournal = await E2eeService.decryptPayload<{
-              score: number;
-              scores: number[];
-              palette_id?: string;
-              notes: string | null;
-              tags: string[];
-              emotions: string[];
-              habits: Record<string, number>;
-              images: string[];
-            }>(entry.payload);
-            const { is_encrypted: _enc, payload: _payload, ...meta } = entry;
-            const applied = await LocalDatabase.upsertSyncedEntry({
-              ...meta,
-              score: decryptedJournal.score,
-              scores: decryptedJournal.scores,
-              palette_id: decryptedJournal.palette_id ?? 'classic',
-              notes: decryptedJournal.notes,
-              tags: decryptedJournal.tags,
-              emotions: decryptedJournal.emotions,
-              habits: decryptedJournal.habits,
-              images: decryptedJournal.images,
-            }, forceFullPull);
-            if (applied) pulledEntriesCount++;
-          } catch (err) {
-            console.error('Failed to decrypt journal entry', entry.date, err);
-            blockedEncrypted.push(entry);
-          }
-          continue;
-        }
-        const applied = await LocalDatabase.upsertSyncedEntry(entry, forceFullPull);
-        if (applied) pulledEntriesCount++;
-      }
+      const decryptedEntries = (
+        await Promise.all(
+          (pullData.entries ?? []).map(async (entry): Promise<DayEntry | null> => {
+            if (entry.is_encrypted && entry.payload) {
+              if (!E2eeService.isUnlocked) {
+                blockedEncrypted.push(entry);
+                return null; // Vault locked: leave local plaintext untouched
+              }
+              try {
+                const decryptedJournal = await E2eeService.decryptPayload<{
+                  score: number;
+                  scores: number[];
+                  palette_id?: string;
+                  notes: string | null;
+                  tags: string[];
+                  emotions: string[];
+                  habits: Record<string, number>;
+                  images: string[];
+                }>(entry.payload);
+                const { is_encrypted: _enc, payload: _payload, ...meta } = entry;
+                return {
+                  ...meta,
+                  score: decryptedJournal.score,
+                  scores: decryptedJournal.scores,
+                  palette_id: decryptedJournal.palette_id ?? 'classic',
+                  notes: decryptedJournal.notes,
+                  tags: decryptedJournal.tags,
+                  emotions: decryptedJournal.emotions,
+                  habits: decryptedJournal.habits,
+                  images: decryptedJournal.images,
+                };
+              } catch (err) {
+                console.error('Failed to decrypt journal entry', entry.date, err);
+                blockedEncrypted.push(entry);
+                return null;
+              }
+            }
+            return entry;
+          }),
+        )
+      ).filter((e): e is DayEntry => e !== null);
+
+      const pulledEntriesCount = await LocalDatabase.upsertSyncedEntriesBatch(
+        decryptedEntries,
+        forceFullPull,
+      );
 
       // Self-healing check: if the server has fewer active entries than local IndexedDB,
       // push the full local entry history so a new or wiped server receives everything.
@@ -294,26 +305,28 @@ export const SyncService = {
         });
       }
 
-      for (const tag of pullData.custom_tags ?? []) {
-        let name = tag.name;
-        if (name.startsWith(E2eeService.payloadPrefix())) {
-          if (!E2eeService.isUnlocked) {
-            continue; // Vault locked: keep pre-existing local tag
-          }
-          try {
-            name = await E2eeService.decryptString(name);
+      const decryptedTags = (
+        await Promise.all(
+          (pullData.custom_tags ?? []).map(async (tag): Promise<TagItem | null> => {
+            let name = tag.name;
             if (name.startsWith(E2eeService.payloadPrefix())) {
-              continue;
+              if (!E2eeService.isUnlocked) {
+                return null; // Vault locked: keep pre-existing local tag
+              }
+              try {
+                name = await E2eeService.decryptString(name);
+                if (name.startsWith(E2eeService.payloadPrefix())) {
+                  return null;
+                }
+              } catch {
+                return null;
+              }
             }
-          } catch {
-            continue;
-          }
-        }
-        await LocalDatabase.upsertSyncedTag({
-          ...tag,
-          name,
-        });
-      }
+            return { ...tag, name };
+          }),
+        )
+      ).filter((t): t is TagItem => t !== null);
+      await LocalDatabase.upsertSyncedTagsBatch(decryptedTags);
 
       for (const pal of pullData.custom_palettes ?? []) {
         await LocalDatabase.upsertSyncedPalette(pal);

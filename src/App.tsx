@@ -1,11 +1,5 @@
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { format } from 'date-fns';
-import '@material/web/button/filled-button.js';
-import '@material/web/button/filled-tonal-button.js';
-import '@material/web/button/outlined-button.js';
-import '@material/web/iconbutton/icon-button.js';
-import '@material/web/progress/linear-progress.js';
-import '@material/web/divider/divider.js';
 
 import {
   DayEntry,
@@ -22,17 +16,42 @@ import { E2eeService } from './services/e2eeService';
 import { SyncService } from './services/syncService';
 import { NotificationServiceInstance } from './services/notificationService';
 import { resolvePalette } from './theme/palettes';
-import { AuthGate } from './components/AuthGate';
+import { clearPhotoBlobCache } from './utils/photoResolver';
 import { CalendarView } from './components/CalendarView';
-import { DiaryView } from './components/DiaryView';
-import { HeartRateView, WidgetOverlayView } from './components/HeartRateView';
+import { DayDetailPanel } from './components/DayDetailPanel';
 
+const AuthGate = lazy(() =>
+  import('./components/AuthGate').then((m) => ({ default: m.AuthGate })),
+);
+const DiaryView = lazy(() =>
+  import('./components/DiaryView').then((m) => ({ default: m.DiaryView })),
+);
+const HeartRateView = lazy(() =>
+  import('./components/HeartRateView').then((m) => ({ default: m.HeartRateView })),
+);
 const StatsView = lazy(() =>
   import('./components/StatsView').then((m) => ({ default: m.StatsView })),
 );
-import { SettingsView } from './components/SettingsView';
-import { VaultUnlockModal } from './components/VaultUnlockModal';
-import { DayDetailPanel } from './components/DayDetailPanel';
+const SettingsView = lazy(() =>
+  import('./components/SettingsView').then((m) => ({ default: m.SettingsView })),
+);
+const VaultUnlockModal = lazy(() =>
+  import('./components/VaultUnlockModal').then((m) => ({ default: m.VaultUnlockModal })),
+);
+
+const TabLoadingFallback: React.FC<{ label?: string }> = ({ label = 'Loading...' }) => (
+  <div
+    className="m3-card"
+    style={{
+      padding: 24,
+      textAlign: 'center',
+      fontSize: 13,
+      color: 'var(--md-sys-color-on-surface-variant)',
+    }}
+  >
+    {label}
+  </div>
+);
 
 type NavTab = 'calendar' | 'diary' | 'stats' | 'heart_rate' | 'settings';
 
@@ -114,6 +133,18 @@ export const App: React.FC = () => {
   const todayStr = useMemo(() => format(new Date(), 'yyyy-MM-dd'), []);
   const [selectedDate, setSelectedDate] = useState<string>(todayStr);
   const [drawerOpen, setDrawerOpen] = useState<boolean>(false);
+  const [isDesktopWidth, setIsDesktopWidth] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth > 1024 : true,
+  );
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return;
+    const mq = window.matchMedia('(min-width: 1025px)');
+    const onChange = (e: MediaQueryListEvent) => setIsDesktopWidth(e.matches);
+    setIsDesktopWidth(mq.matches);
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
 
   const reloadLocalState = useCallback(async () => {
     await LocalDatabase.ensureSeeded();
@@ -175,11 +206,8 @@ export const App: React.FC = () => {
         try {
           const freshUser = await AuthService.fetchCurrentUser();
           setUser(freshUser);
-          // E2EE vault: silent device auto-unlock before any sync traffic
+          // E2EE vault: boot() performs single registry check + silent device auto-unlock
           await E2eeService.boot();
-          if (E2eeService.status !== 'off') {
-            await E2eeService.tryAutoUnlock();
-          }
           setSyncing(true);
           await SyncService.syncAll(false);
           await reloadLocalState();
@@ -193,13 +221,19 @@ export const App: React.FC = () => {
     })();
   }, [reloadLocalState, widgetMatch]);
 
-  // Periodic Auto-Sync (Every 30s + on Tab Visibility / Window Focus)
+  // Periodic Auto-Sync (Every 30s when visible & online + debounced Tab Visibility / Focus)
   useEffect(() => {
     if (widgetMatch || !user || isOAuthCallback) return;
 
     let inFlight = false;
-    const runAutoSync = async () => {
+    let lastAttemptAt = 0;
+    const runAutoSync = async (minGapMs = 0) => {
       if (inFlight) return;
+      if (document.visibilityState === 'hidden') return;
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+      const now = Date.now();
+      if (minGapMs > 0 && now - lastAttemptAt < minGapMs) return;
+      lastAttemptAt = now;
       inFlight = true;
       try {
         const res = await SyncService.syncIfChanged();
@@ -214,19 +248,19 @@ export const App: React.FC = () => {
       }
     };
 
-    // 1. Periodic 30-second interval
+    // 1. Periodic 30-second interval (skips hidden/offline tabs)
     const intervalId = window.setInterval(() => {
       void runAutoSync();
     }, 30_000);
 
-    // 2. On tab visibility change or window focus
+    // 2. On tab visibility change or window focus (3s cooldown prevents back-to-back calls)
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'visible') {
-        void runAutoSync();
+        void runAutoSync(3_000);
       }
     };
     const handleFocus = () => {
-      void runAutoSync();
+      void runAutoSync(3_000);
     };
 
     document.addEventListener('visibilitychange', handleVisibilityChange);
@@ -363,10 +397,10 @@ export const App: React.FC = () => {
     }
   }, [settings]);
 
-  const handleSelectDate = (date: string) => {
+  const handleSelectDate = useCallback((date: string) => {
     setSelectedDate(date);
     setDrawerOpen(true);
-  };
+  }, []);
 
   const handleInitiateLogout = async () => {
     const dirty = await LocalDatabase.hasUnsyncedChanges();
@@ -376,6 +410,7 @@ export const App: React.FC = () => {
 
   const handleLogout = async () => {
     E2eeService.lock();
+    clearPhotoBlobCache();
     localStorage.removeItem('pawsitive_vault_known_enabled');
     localStorage.removeItem('hp_hr_token');
     localStorage.removeItem('hp_hr_ws_url');
@@ -385,10 +420,6 @@ export const App: React.FC = () => {
     setUser(null);
   };
 
-  if (widgetMatch) {
-    return <WidgetOverlayView widgetId={widgetMatch} />;
-  }
-
   // Locked Gate: require VoidAuth / token login before showing any dashboard screen
   if (!isReady) {
     return null;
@@ -396,13 +427,15 @@ export const App: React.FC = () => {
 
   if (!user || isOAuthCallback) {
     return (
-      <AuthGate
-        onAuthenticated={async (loggedInUser) => {
-          setUser(loggedInUser);
-          await E2eeService.boot();
-          await reloadLocalState();
-        }}
-      />
+      <Suspense fallback={null}>
+        <AuthGate
+          onAuthenticated={async (loggedInUser) => {
+            setUser(loggedInUser);
+            await E2eeService.boot();
+            await reloadLocalState();
+          }}
+        />
+      </Suspense>
     );
   }
 
@@ -416,8 +449,7 @@ export const App: React.FC = () => {
 
   const showDetailDrawer =
     drawerOpen ||
-    (window.innerWidth > 1024 &&
-      (activeTab === 'calendar' || activeTab === 'diary'));
+    (isDesktopWidth && (activeTab === 'calendar' || activeTab === 'diary'));
 
   return (
     <div className="app-shell">
@@ -522,7 +554,7 @@ export const App: React.FC = () => {
           <div className="app-main-container">
             {syncing && (
               <div style={{ marginBottom: 12 }}>
-                <md-linear-progress indeterminate />
+                <div className="m3-linear-progress" role="progressbar" aria-label="Syncing" />
               </div>
             )}
 
@@ -584,22 +616,18 @@ export const App: React.FC = () => {
             )}
 
             {activeTab === 'diary' && (
-              <DiaryView
-                entries={entries}
-                palette={activePalette}
-                selectedDate={selectedDate}
-                onSelectDate={handleSelectDate}
-              />
+              <Suspense fallback={<TabLoadingFallback label="Loading diary..." />}>
+                <DiaryView
+                  entries={entries}
+                  palette={activePalette}
+                  selectedDate={selectedDate}
+                  onSelectDate={handleSelectDate}
+                />
+              </Suspense>
             )}
 
             {activeTab === 'stats' && (
-              <Suspense
-                fallback={
-                  <div className="m3-card" style={{ padding: 24, textAlign: 'center', fontSize: 13, color: 'var(--md-sys-color-on-surface-variant)' }}>
-                    Loading analytics studio...
-                  </div>
-                }
-              >
+              <Suspense fallback={<TabLoadingFallback label="Loading analytics studio..." />}>
                 <StatsView
                   entries={entries}
                   palette={activePalette}
@@ -610,10 +638,15 @@ export const App: React.FC = () => {
               </Suspense>
             )}
 
-            {activeTab === 'heart_rate' && <HeartRateView />}
+            {activeTab === 'heart_rate' && (
+              <Suspense fallback={<TabLoadingFallback label="Loading heart rate studio..." />}>
+                <HeartRateView />
+              </Suspense>
+            )}
 
             {activeTab === 'settings' && (
-              <SettingsView
+              <Suspense fallback={<TabLoadingFallback label="Loading settings..." />}>
+                <SettingsView
                 user={user}
                 settings={settings}
                 customPalettes={customPalettes}
@@ -668,6 +701,7 @@ export const App: React.FC = () => {
                 onSyncNow={handleTriggerSync}
                 onLogout={handleInitiateLogout}
               />
+              </Suspense>
             )}
           </div>
         </main>
@@ -830,14 +864,18 @@ export const App: React.FC = () => {
       )}
 
       {/* Vault Unlock Popup Modal */}
-      <VaultUnlockModal
-        isOpen={showUnlockModal}
-        onClose={() => {
-          sessionStorage.setItem('pawsitive_vault_dismissed', 'true');
-          setShowUnlockModal(false);
-        }}
-        onUnlocked={handleVaultUnlocked}
-      />
+      {showUnlockModal && (
+        <Suspense fallback={null}>
+          <VaultUnlockModal
+            isOpen={showUnlockModal}
+            onClose={() => {
+              sessionStorage.setItem('pawsitive_vault_dismissed', 'true');
+              setShowUnlockModal(false);
+            }}
+            onUnlocked={handleVaultUnlocked}
+          />
+        </Suspense>
+      )}
 
       {/* Floating In-App Toast */}
       {toastMessage && (

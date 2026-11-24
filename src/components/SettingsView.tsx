@@ -591,12 +591,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       setBackupStatus('Importing backup...');
       const text = await file.text();
       const res = await SyncService.importBackupJson(text);
-      if (onDeduplicate) {
-        await onDeduplicate();
-      } else {
-        await LocalDatabase.deduplicateData();
-        await onSyncNow(false);
-      }
+      // importBackupJson already runs deduplicateData() + syncAll(true); just refresh UI state
+      await onSyncNow(false);
       const parts: string[] = [];
       if (res.entriesImported > 0) parts.push(`${res.entriesImported} entries`);
       if (res.tagsDeduplicated && res.tagsDeduplicated > 0) parts.push(`${res.tagsDeduplicated} duplicate tags merged`);

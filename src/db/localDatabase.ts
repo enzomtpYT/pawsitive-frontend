@@ -337,6 +337,83 @@ export const LocalDatabase = {
   },
 
   /**
+   * Batched LWW upsert for pulled entries in a single IndexedDB readwrite transaction.
+   */
+  async upsertSyncedEntriesBatch(
+    incomingList: DayEntry[],
+    forceOverwrite = false,
+  ): Promise<number> {
+    if (incomingList.length === 0) return 0;
+    const db = await getDB();
+    const tx = db.transaction('entries', 'readwrite');
+    const store = tx.objectStore('entries');
+    const existingAll = await store.getAll();
+    const byDate = new Map<string, DayEntry>();
+    for (const e of existingAll) {
+      byDate.set(e.date, e);
+    }
+
+    let applied = 0;
+    for (const incoming of incomingList) {
+      const local = byDate.get(incoming.date);
+      if (forceOverwrite || !local || incoming.updated_at >= local.updated_at) {
+        const merged: DayEntry = { ...incoming, is_synced: true };
+        void store.put(merged);
+        byDate.set(merged.date, merged);
+        applied++;
+      }
+    }
+    await tx.done;
+    return applied;
+  },
+
+  /**
+   * Batched LWW upsert for pulled tags in a single IndexedDB transaction (eliminates O(T^2) scans).
+   */
+  async upsertSyncedTagsBatch(incomingList: TagItem[]): Promise<void> {
+    if (incomingList.length === 0) return;
+    const db = await getDB();
+    const tx = db.transaction('tags', 'readwrite');
+    const store = tx.objectStore('tags');
+    const allTags = await store.getAll();
+    const byId = new Map<string, TagItem>();
+    for (const t of allTags) {
+      byId.set(t.id, t);
+    }
+
+    for (const incoming of incomingList) {
+      const local = byId.get(incoming.id);
+      if (local && incoming.updated_at < local.updated_at) {
+        continue;
+      }
+      if (!incoming.is_deleted) {
+        const normName = (incoming.name || '').trim().toLowerCase();
+        for (const t of byId.values()) {
+          if (
+            t.id !== incoming.id &&
+            !t.is_deleted &&
+            t.category_id === incoming.category_id &&
+            (t.name || '').trim().toLowerCase() === normName
+          ) {
+            const tomb: TagItem = {
+              ...t,
+              is_deleted: true,
+              updated_at: incoming.updated_at,
+              is_synced: true,
+            };
+            void store.put(tomb);
+            byId.set(tomb.id, tomb);
+          }
+        }
+      }
+      const merged: TagItem = { ...incoming, is_synced: true };
+      void store.put(merged);
+      byId.set(merged.id, merged);
+    }
+    await tx.done;
+  },
+
+  /**
    * Auto-deduplicates categories, custom tags, and entry tags/emotions.
    * Merges duplicate items to a single canonical record and marks redundant
    * items as deleted to keep synchronization clean across devices.
@@ -637,12 +714,14 @@ export const LocalDatabase = {
     const all = await store.getAll();
     const now = Date.now();
     for (const e of all) {
-      await store.put({
+      void store.put({
         ...e,
         updated_at: now,
         is_synced: false,
       });
     }
+    await tx.done;
+    _isDirty = true;
   },
 
   async markPushedSynced(pushed: {

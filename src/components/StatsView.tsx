@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { EChartsCoreOption } from 'echarts/core';
 import { DayEntry, MoodPalette, TagCategory, TagItem } from '../types/models';
 import { getMoodColorHex, MOOD_LABELS } from '../theme/palettes';
@@ -91,43 +91,55 @@ export const StatsView: React.FC<StatsViewProps> = ({
   const [dailyHr, setDailyHr] = useState<DailyHeartRatePoint[]>([]);
   const [hrLoading, setHrLoading] = useState<boolean>(false);
   const [hrError, setHrError] = useState<string | null>(null);
+  const hrCacheRef = useRef<Map<number, DailyHeartRatePoint[]>>(new Map());
 
-  // Fetch daily heart rate history from backend
+  // Fetch daily heart rate history from backend (cached per days range + AbortController)
   useEffect(() => {
-    let active = true;
+    const daysParam = rangeToDays(timeRange) ?? 0;
+    const cached = hrCacheRef.current.get(daysParam);
+    if (cached) {
+      setDailyHr(cached);
+      setHrError(null);
+      setHrLoading(false);
+      return;
+    }
+
+    const controller = new AbortController();
     const loadDailyHr = async () => {
       const token = AuthService.getAccessToken();
       if (!token) {
-        if (active) setDailyHr([]);
+        setDailyHr([]);
         return;
       }
       setHrLoading(true);
       setHrError(null);
       try {
         const baseUrl = AuthService.getBackendUrl();
-        const daysParam = rangeToDays(timeRange) ?? 0;
         const res = await fetch(`${baseUrl}/statistics/daily?days=${daysParam}`, {
           headers: { Authorization: `Bearer ${token}` },
+          signal: controller.signal,
         });
-        if (!active) return;
+        if (controller.signal.aborted) return;
         if (res.ok) {
           const contentType = res.headers.get('content-type') || '';
           if (contentType.includes('application/json')) {
             const data = (await res.json()) as { days?: DailyHeartRatePoint[] };
-            setDailyHr(Array.isArray(data.days) ? data.days : []);
+            const rows = Array.isArray(data.days) ? data.days : [];
+            hrCacheRef.current.set(daysParam, rows);
+            setDailyHr(rows);
           }
         } else if (res.status !== 401 && res.status !== 403 && res.status !== 404) {
           setHrError(`Biometrics unavailable (HTTP ${res.status})`);
         }
       } catch {
-        // Offline or backend unreachable: keep journal analytics fully functional
+        // Aborted or offline: keep journal analytics fully functional
       } finally {
-        if (active) setHrLoading(false);
+        if (!controller.signal.aborted) setHrLoading(false);
       }
     };
     void loadDailyHr();
     return () => {
-      active = false;
+      controller.abort();
     };
   }, [timeRange]);
 
@@ -197,9 +209,14 @@ export const StatsView: React.FC<StatsViewProps> = ({
   const timeline = useMemo(() => computeMoodTimeline(filteredEntries), [filteredEntries]);
   const weekdayStats = useMemo(() => computeWeekdayMatrix(filteredEntries), [filteredEntries]);
 
+  const hasSelectDate = Boolean(onSelectDate);
+
   const driverImpacts = useMemo(
-    () => computeDriverImpacts(filteredEntries, minSamples, driverScope),
-    [filteredEntries, minSamples, driverScope],
+    () =>
+      activeSubTab === 'drivers' || activeSubTab === 'overview'
+        ? computeDriverImpacts(filteredEntries, minSamples, driverScope)
+        : [],
+    [activeSubTab, filteredEntries, minSamples, driverScope],
   );
 
   const moodHexColors = useMemo(
@@ -215,23 +232,31 @@ export const StatsView: React.FC<StatsViewProps> = ({
 
   const sankeyData = useMemo(
     () =>
-      computeActivityEmotionMoodSankey(filteredEntries, {
-        low: moodHexColors[2],
-        neutral: moodHexColors[3],
-        good: moodHexColors[4],
-        great: moodHexColors[5],
-      }),
-    [filteredEntries, moodHexColors],
+      activeSubTab === 'drivers'
+        ? computeActivityEmotionMoodSankey(filteredEntries, {
+            low: moodHexColors[2],
+            neutral: moodHexColors[3],
+            good: moodHexColors[4],
+            great: moodHexColors[5],
+          })
+        : { nodes: [], links: [] },
+    [activeSubTab, filteredEntries, moodHexColors],
   );
 
   const tagPairs = useMemo(
-    () => computeTagCoOccurrencePairs(filteredEntries, minSamples),
-    [filteredEntries, minSamples],
+    () =>
+      activeSubTab === 'drivers'
+        ? computeTagCoOccurrencePairs(filteredEntries, minSamples)
+        : [],
+    [activeSubTab, filteredEntries, minSamples],
   );
 
   const habitAnalytics = useMemo(
-    () => computeHabitAnalytics(filteredEntries, categories, rangeSlice.spanDays),
-    [filteredEntries, categories, rangeSlice.spanDays],
+    () =>
+      activeSubTab === 'habits' || activeSubTab === 'overview'
+        ? computeHabitAnalytics(filteredEntries, categories, rangeSlice.spanDays)
+        : [],
+    [activeSubTab, filteredEntries, categories, rangeSlice.spanDays],
   );
 
   const activeHabit = useMemo(() => {
@@ -241,13 +266,15 @@ export const StatsView: React.FC<StatsViewProps> = ({
 
   const biometricStats = useMemo(
     () =>
-      computeBiometricCorrelation(
-        filteredEntries,
-        dailyHr,
-        rangeSlice.startDate,
-        rangeSlice.endDate,
-      ),
-    [filteredEntries, dailyHr, rangeSlice.startDate, rangeSlice.endDate],
+      activeSubTab === 'habits' || activeSubTab === 'overview'
+        ? computeBiometricCorrelation(
+            filteredEntries,
+            dailyHr,
+            rangeSlice.startDate,
+            rangeSlice.endDate,
+          )
+        : computeBiometricCorrelation([], [], rangeSlice.startDate, rangeSlice.endDate),
+    [activeSubTab, filteredEntries, dailyHr, rangeSlice.startDate, rangeSlice.endDate],
   );
 
   // Available years for Calendar Heatmap
@@ -454,7 +481,7 @@ export const StatsView: React.FC<StatsViewProps> = ({
         },
       ],
     };
-  }, [timeline, tooltipBase, moodHexColors, theme, overview.avgMood, overview.totalLogs, onSelectDate]);
+  }, [timeline, tooltipBase, moodHexColors, theme, overview.avgMood, overview.totalLogs, hasSelectDate]);
 
   // ---------------- CHART 2: MOOD DISTRIBUTION DONUT ----------------
   const distributionDonutOption: EChartsCoreOption = useMemo(() => {
@@ -639,7 +666,7 @@ export const StatsView: React.FC<StatsViewProps> = ({
         },
       ],
     };
-  }, [selectedYear, allSortedEntries, parsedFilter, tags, tooltipBase, moodHexColors, theme, onSelectDate]);
+  }, [selectedYear, allSortedEntries, parsedFilter, tags, tooltipBase, moodHexColors, theme, hasSelectDate]);
 
   // ---------------- CHART 5: INTRA-DAY VOLATILITY & SPREAD ----------------
   const volatilityOption: EChartsCoreOption = useMemo(() => {

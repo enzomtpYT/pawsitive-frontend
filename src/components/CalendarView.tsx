@@ -1,13 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import {
-  addMonths,
-  eachDayOfInterval,
-  endOfMonth,
-  format,
-  getISODay,
-  startOfMonth,
-  subMonths,
-} from 'date-fns';
+import { addMonths, format, getISODay, subMonths } from 'date-fns';
 import { DayEntry, MoodPalette } from '../types/models';
 import { getMoodColorHex, MOOD_LABELS } from '../theme/palettes';
 
@@ -99,9 +91,9 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
     }
   }, [viewMode]);
 
-  // Exact replica of Flutter's DayCellWidget
-  const renderDayCell = (dayObj: Date, borderRadius = 12) => {
-    const dateStr = format(dayObj, 'yyyy-MM-dd');
+  // Exact replica of Flutter's DayCellWidget (zero date-fns format() calls per cell)
+  const renderDayCell = (year: number, month: number, dayNum: number, borderRadius = 12) => {
+    const dateStr = `${year}-${String(month).padStart(2, '0')}-${String(dayNum).padStart(2, '0')}`;
     const entry = entriesByDate.get(dateStr);
     const hasLogged = Boolean(entry);
     const hasNotes = Boolean(entry?.notes && entry.notes.trim().length > 0);
@@ -127,7 +119,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
       boxShadowStyle = `0 2px 5px ${color}4D`;
     }
 
-    const tooltip = `${format(dayObj, 'd MMMM yyyy')}: ${
+    const tooltip = `${dayNum} ${MONTH_NAMES[month - 1]} ${year}: ${
       hasLogged
         ? scores.map((s) => MOOD_LABELS[s] || s).join(' → ')
         : 'Not logged'
@@ -147,7 +139,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
           boxShadow: boxShadowStyle,
         }}
       >
-        <span className="day-cell-number">{dayObj.getDate()}</span>
+        <span className="day-cell-number">{dayNum}</span>
         {hasNotes && (
           <span className="material-symbols-rounded filled day-cell-note-badge">
             sticky_note_2
@@ -159,17 +151,14 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
 
   // Exact replica of Flutter's _buildMonthSection in YearGridWidget
   const renderMonthSection = (year: number, month: number) => {
-    const monthDate = new Date(year, month - 1, 1);
-    const start = startOfMonth(monthDate);
-    const end = endOfMonth(monthDate);
-    const days = eachDayOfInterval({ start, end });
-    const daysInMonth = days.length;
-    const leadingBlanks = getISODay(start) - 1;
+    const firstDay = new Date(year, month - 1, 1);
+    const daysInMonth = new Date(year, month, 0).getDate();
+    const leadingBlanks = getISODay(firstDay) - 1;
+    const monthPrefix = `${year}-${String(month).padStart(2, '0')}-`;
 
     let loggedCount = 0;
     for (let d = 1; d <= daysInMonth; d++) {
-      const key = `${year}-${String(month).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
-      if (entriesByDate.has(key)) {
+      if (entriesByDate.has(`${monthPrefix}${String(d).padStart(2, '0')}`)) {
         loggedCount++;
       }
     }
@@ -228,7 +217,9 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
           {Array.from({ length: leadingBlanks }).map((_, idx) => (
             <div key={`blank-${idx}`} />
           ))}
-          {days.map((dayObj) => renderDayCell(dayObj, 11))}
+          {Array.from({ length: daysInMonth }, (_, i) =>
+            renderDayCell(year, month, i + 1, 11),
+          )}
         </div>
       </div>
     );
@@ -238,10 +229,9 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
   const renderSingleMonthView = () => {
     const year = currentMonth.getFullYear();
     const month = currentMonth.getMonth() + 1;
-    const start = startOfMonth(currentMonth);
-    const end = endOfMonth(currentMonth);
-    const days = eachDayOfInterval({ start, end });
-    const leadingBlanks = getISODay(start) - 1;
+    const firstDay = new Date(year, month - 1, 1);
+    const daysInMonth = new Date(year, month, 0).getDate();
+    const leadingBlanks = getISODay(firstDay) - 1;
 
     return (
       <div>
@@ -297,7 +287,9 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
           {Array.from({ length: leadingBlanks }).map((_, idx) => (
             <div key={`blank-${idx}`} />
           ))}
-          {days.map((dayObj) => renderDayCell(dayObj, 12))}
+          {Array.from({ length: daysInMonth }, (_, i) =>
+            renderDayCell(year, month, i + 1, 12),
+          )}
         </div>
       </div>
     );

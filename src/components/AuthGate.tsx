@@ -172,7 +172,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({ onAuthenticated }) => {
               gap: 12,
             }}
           >
-            <md-linear-progress indeterminate />
+            <div className="m3-linear-progress" role="progressbar" aria-label="Authenticating" />
             <div
               style={{
                 fontSize: 13,
@@ -231,7 +231,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({ onAuthenticated }) => {
           </div>
         </div>
 
-        <md-divider />
+        <hr className="m3-divider" />
 
         {/* Advanced: Personal Access Token or Custom Backend URL */}
         <div>

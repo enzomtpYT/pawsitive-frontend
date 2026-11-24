@@ -66,16 +66,41 @@ const SafePhotoImage: React.FC<{
   img: string;
   alt?: string;
   style?: React.CSSProperties;
-  onError?: (e: React.SyntheticEvent<HTMLImageElement, Event>) => void;
-}> = ({ img, alt = '', style, onError }) => {
+}> = ({ img, alt = '', style }) => {
   const photoUrl = usePhotoUrl(img);
-  const fallback = resolvePhotoUrl(img);
+  const [errored, setErrored] = useState(false);
+
+  useEffect(() => {
+    setErrored(false);
+  }, [photoUrl, img]);
+
+  if (!photoUrl || errored) {
+    return (
+      <div
+        style={{
+          ...style,
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          background: 'var(--md-sys-color-surface-container)',
+          color: 'var(--md-sys-color-outline)',
+        }}
+      >
+        <span className="material-symbols-rounded" style={{ fontSize: 20 }}>
+          {errored ? 'broken_image' : 'image'}
+        </span>
+      </div>
+    );
+  }
+
   return (
     <img
-      src={photoUrl || fallback}
+      src={photoUrl}
       alt={alt}
+      loading="lazy"
+      decoding="async"
       style={style}
-      onError={onError}
+      onError={() => setErrored(true)}
     />
   );
 };
@@ -1090,9 +1115,6 @@ export const DayDetailPanel: React.FC<DayDetailPanelProps> = ({
                           objectFit: 'cover',
                           display: 'block',
                           transition: 'transform 0.15s ease',
-                        }}
-                        onError={(e) => {
-                          (e.target as HTMLElement).style.display = 'none';
                         }}
                       />
                     </div>

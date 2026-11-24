@@ -85,7 +85,6 @@ export function useChartTheme(): ChartThemePalette {
 
   useEffect(() => {
     const refresh = () => setTheme(readChartTheme());
-    refresh();
     const observer = new MutationObserver(refresh);
     observer.observe(document.documentElement, {
       attributes: true,
@@ -153,17 +152,23 @@ export const EChartBox: React.FC<EChartBoxProps> = ({
       return;
     }
 
+    let rafId: number | null = null;
     const ro =
       typeof ResizeObserver !== 'undefined'
         ? new ResizeObserver(() => {
-            if (el.clientWidth > 0) {
-              instanceRef.current?.resize({ width: el.clientWidth, height });
-            }
+            if (rafId !== null) return;
+            rafId = window.requestAnimationFrame(() => {
+              rafId = null;
+              if (el.clientWidth > 0) {
+                instanceRef.current?.resize({ width: el.clientWidth, height });
+              }
+            });
           })
         : null;
     ro?.observe(el);
 
     return () => {
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
       ro?.disconnect();
       chart?.dispose();
       instanceRef.current = null;

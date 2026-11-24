@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useDeferredValue, useEffect, useMemo, useState } from 'react';
 import { DayEntry, MoodPalette } from '../types/models';
 import { MarkdownView } from './MarkdownView';
 import { getMoodColorHex, MOOD_LABELS } from '../theme/palettes';
@@ -22,8 +22,14 @@ export const DiaryView: React.FC<DiaryViewProps> = ({
   onSelectDate,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
+  const deferredSearchQuery = useDeferredValue(searchQuery);
   const [filterScore, setFilterScore] = useState<number | null>(null);
   const [filterTag, setFilterTag] = useState<string | null>(null);
+  const [visibleCount, setVisibleCount] = useState<number>(30);
+
+  useEffect(() => {
+    setVisibleCount(30);
+  }, [deferredSearchQuery, filterScore, filterTag]);
 
   const allTags = useMemo(() => {
     const set = new Set<string>();
@@ -52,8 +58,8 @@ export const DiaryView: React.FC<DiaryViewProps> = ({
         ) {
           return false;
         }
-        if (searchQuery.trim() !== '') {
-          const q = searchQuery.toLowerCase();
+        if (deferredSearchQuery.trim() !== '') {
+          const q = deferredSearchQuery.toLowerCase();
           const inNotes = e.notes?.toLowerCase().includes(q);
           const inTags = e.tags?.some((t) => t.toLowerCase().includes(q));
           const inEmotions = e.emotions?.some((em) => em.toLowerCase().includes(q));
@@ -63,7 +69,12 @@ export const DiaryView: React.FC<DiaryViewProps> = ({
         return true;
       })
       .sort((a, b) => b.date.localeCompare(a.date));
-  }, [entries, searchQuery, filterScore, filterTag]);
+  }, [entries, deferredSearchQuery, filterScore, filterTag]);
+
+  const visibleEntries = useMemo(
+    () => sortedEntries.slice(0, visibleCount),
+    [sortedEntries, visibleCount],
+  );
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
@@ -192,7 +203,7 @@ export const DiaryView: React.FC<DiaryViewProps> = ({
         </div>
       ) : (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-          {sortedEntries.map((entry) => {
+          {visibleEntries.map((entry) => {
             const color = getMoodColorHex(palette, entry.score);
             const isSelected = selectedDate === entry.date;
 
@@ -328,6 +339,16 @@ export const DiaryView: React.FC<DiaryViewProps> = ({
               </div>
             );
           })}
+          {visibleCount < sortedEntries.length && (
+            <button
+              type="button"
+              className="m3-btn-tonal"
+              onClick={() => setVisibleCount((c) => c + 30)}
+              style={{ alignSelf: 'center', marginTop: 4 }}
+            >
+              Show more ({sortedEntries.length - visibleCount} remaining)
+            </button>
+          )}
         </div>
       )}
     </div>

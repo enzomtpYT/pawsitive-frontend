@@ -48,11 +48,17 @@ const PBKDF2_ITERATIONS = 650_000;
 const PAYLOAD_PREFIX = 'pawenc1:';
 const DEVICE_KEY_DB = 'pawsitive_vault_keys';
 
+const TEXT_ENCODER = new TextEncoder();
+const TEXT_DECODER = new TextDecoder();
+
 function b64encode(buf: ArrayBuffer | Uint8Array): string {
   const bytes = buf instanceof Uint8Array ? buf : new Uint8Array(buf);
-  let s = '';
-  for (const b of bytes) s += String.fromCharCode(b);
-  return btoa(s);
+  const chunks: string[] = [];
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    chunks.push(String.fromCharCode(...bytes.subarray(i, i + chunkSize)));
+  }
+  return btoa(chunks.join(''));
 }
 
 function b64decode(s: string): Uint8Array {
@@ -74,7 +80,7 @@ async function deriveKek(
 ): Promise<CryptoKey> {
   const base = await crypto.subtle.importKey(
     'raw',
-    new TextEncoder().encode(passphrase),
+    TEXT_ENCODER.encode(passphrase),
     'PBKDF2',
     false,
     ['deriveKey'],
@@ -98,7 +104,7 @@ async function aesEncrypt(key: CryptoKey, plaintext: string): Promise<string> {
   const cipher = await crypto.subtle.encrypt(
     { name: 'AES-GCM', iv: iv as BufferSource },
     key,
-    new TextEncoder().encode(plaintext),
+    TEXT_ENCODER.encode(plaintext),
   );
   return b64encode(iv) + ':' + b64encode(cipher);
 }
@@ -111,7 +117,7 @@ async function aesDecrypt(key: CryptoKey, envelope: string): Promise<string> {
     key,
     b64decode(dataB64) as BufferSource,
   );
-  return new TextDecoder().decode(plaintext);
+  return TEXT_DECODER.decode(plaintext);
 }
 
 /** Stable per-browser device identifier used as the registry slot name. */
@@ -169,7 +175,7 @@ class E2eeServiceImpl {
         this.setStatus('unlocked');
         return 'unlocked';
       }
-      const autoUnlocked = await this.tryAutoUnlock();
+      const autoUnlocked = await this.tryAutoUnlock(registry);
       if (autoUnlocked) {
         return 'unlocked';
       }
@@ -375,9 +381,11 @@ class E2eeServiceImpl {
    * Tries silent device auto-unlock. True when a device-wrapped DEK existed and
    * unwrapped successfully (fresh browser session keeps the device key in IDB).
    */
-  async tryAutoUnlock(): Promise<boolean> {
+  async tryAutoUnlock(
+    existingRegistry?: Awaited<ReturnType<E2eeServiceImpl['fetchRegistry']>>,
+  ): Promise<boolean> {
     try {
-      const registry = await this.fetchRegistry();
+      const registry = existingRegistry ?? (await this.fetchRegistry());
       if (!this.isEnabled(registry)) return false;
       const slot = registry.slots.find(
         (s) => s.slot === `device:${deviceId()}` && s.wrap_type === 'device',
