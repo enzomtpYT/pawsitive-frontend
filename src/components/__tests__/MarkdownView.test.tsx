@@ -36,4 +36,15 @@ describe('MarkdownView Security & Sanitization', () => {
       expect(link.getAttribute('href')).not.toBe('javascript:alert("exploit")');
     }
   });
+
+  it('enforces target="_blank" and rel="noopener noreferrer" on Markdown links', () => {
+    const { container } = render(
+      <MarkdownView content="Visit [Pawsitive](https://example.com/docs)" />,
+    );
+    const link = container.querySelector('a');
+    expect(link).not.toBeNull();
+    expect(link?.getAttribute('href')).toBe('https://example.com/docs');
+    expect(link?.getAttribute('target')).toBe('_blank');
+    expect(link?.getAttribute('rel')).toBe('noopener noreferrer');
+  });
 });

@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { addMonths, format, getISODay, subMonths } from 'date-fns';
 import { DayEntry, MoodPalette } from '../types/models';
-import { getMoodColorHex, MOOD_LABELS } from '../theme/palettes';
+import { getContrastTextColor, getMoodColorHex, MOOD_LABELS } from '../theme/palettes';
 
 interface CalendarViewProps {
   entries: DayEntry[];
@@ -51,13 +51,30 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
     return map;
   }, [entries]);
 
-  const now = useMemo(() => new Date(), []);
-  const todayStr = useMemo(() => format(now, 'yyyy-MM-dd'), [now]);
+  const [todayDate, setTodayDate] = useState<Date>(() => new Date());
+  const todayStr = useMemo(() => format(todayDate, 'yyyy-MM-dd'), [todayDate]);
+
+  useEffect(() => {
+    const refreshIfNewDay = () => {
+      const current = new Date();
+      const nextStr = format(current, 'yyyy-MM-dd');
+      setTodayDate((prev) => (format(prev, 'yyyy-MM-dd') === nextStr ? prev : current));
+    };
+    const intervalId = window.setInterval(refreshIfNewDay, 60_000);
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') refreshIfNewDay();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      window.clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, []);
 
   // Build continuous list of months (from earliest logged year - 1 up to current year + 1)
   const continuousMonths = useMemo(() => {
-    let minYear = now.getFullYear() - 1;
-    let maxYear = now.getFullYear();
+    let minYear = todayDate.getFullYear() - 1;
+    let maxYear = todayDate.getFullYear();
     for (const key of entriesByDate.keys()) {
       const y = parseInt(key.split('-')[0], 10);
       if (!Number.isNaN(y)) {
@@ -68,12 +85,87 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
     const list: { year: number; month: number }[] = [];
     for (let y = minYear; y <= maxYear; y++) {
       for (let m = 1; m <= 12; m++) {
-        if (y === maxYear && m > now.getMonth() + 2) break;
+        if (y === maxYear && m > todayDate.getMonth() + 2) break;
         list.push({ year: y, month: m });
       }
     }
     return list;
-  }, [entriesByDate, now]);
+  }, [entriesByDate, todayDate]);
+
+  // Windowed virtualization for continuous multi-year scrolling
+  const INITIAL_MONTH_WINDOW_BEFORE = 6;
+  const INITIAL_MONTH_WINDOW_AFTER = 3;
+  const WINDOW_STEP = 6;
+
+  const currentMonthIdx = useMemo(() => {
+    const idx = continuousMonths.findIndex(
+      (m) => m.year === todayDate.getFullYear() && m.month === todayDate.getMonth() + 1,
+    );
+    return idx >= 0 ? idx : Math.max(0, continuousMonths.length - 1);
+  }, [continuousMonths, todayDate]);
+
+  const [monthWindow, setMonthWindow] = useState<{ start: number; end: number }>(() => ({
+    start: Math.max(0, currentMonthIdx - INITIAL_MONTH_WINDOW_BEFORE),
+    end: Math.min(continuousMonths.length, currentMonthIdx + INITIAL_MONTH_WINDOW_AFTER + 1),
+  }));
+
+  useEffect(() => {
+    setMonthWindow((prev) => ({
+      start: Math.min(prev.start, Math.max(0, continuousMonths.length - 1)),
+      end: Math.min(
+        Math.max(prev.end, currentMonthIdx + INITIAL_MONTH_WINDOW_AFTER + 1),
+        continuousMonths.length,
+      ),
+    }));
+  }, [continuousMonths.length, currentMonthIdx]);
+
+  const topSentinelRef = useRef<HTMLDivElement | null>(null);
+  const bottomSentinelRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (viewMode !== 'continuous' || typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver(
+      (entriesObs) => {
+        for (const item of entriesObs) {
+          if (!item.isIntersecting) continue;
+          if (item.target === topSentinelRef.current) {
+            setMonthWindow((prev) =>
+              prev.start > 0
+                ? { ...prev, start: Math.max(0, prev.start - WINDOW_STEP) }
+                : prev,
+            );
+          } else if (item.target === bottomSentinelRef.current) {
+            setMonthWindow((prev) =>
+              prev.end < continuousMonths.length
+                ? { ...prev, end: Math.min(continuousMonths.length, prev.end + WINDOW_STEP) }
+                : prev,
+            );
+          }
+        }
+      },
+      { rootMargin: '250px 0px' },
+    );
+    if (topSentinelRef.current) observer.observe(topSentinelRef.current);
+    if (bottomSentinelRef.current) observer.observe(bottomSentinelRef.current);
+    return () => observer.disconnect();
+  }, [viewMode, continuousMonths.length]);
+
+  const visibleContinuousMonths = useMemo(
+    () => continuousMonths.slice(monthWindow.start, monthWindow.end),
+    [continuousMonths, monthWindow],
+  );
+
+  const handleJumpToToday = () => {
+    setCurrentMonth(new Date());
+    setMonthWindow({
+      start: Math.max(0, currentMonthIdx - INITIAL_MONTH_WINDOW_BEFORE),
+      end: Math.min(continuousMonths.length, currentMonthIdx + INITIAL_MONTH_WINDOW_AFTER + 1),
+    });
+    onSelectDate(todayStr);
+    window.requestAnimationFrame(() => {
+      currentMonthRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    });
+  };
 
   useEffect(() => {
     if (viewMode === 'continuous' && currentMonthRef.current) {
@@ -108,15 +200,22 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
 
     let backgroundStyle: string | undefined;
     let boxShadowStyle: string | undefined;
+    let foregroundColor: string | undefined;
+    let todayBorderColor: string | undefined;
 
     if (scores.length > 1) {
       const gradColors = scores.map((s) => getMoodColorHex(palette, s));
+      const primaryBg = gradColors[Math.floor(gradColors.length / 2)];
       backgroundStyle = `linear-gradient(135deg, ${gradColors.join(', ')})`;
       boxShadowStyle = `0 2px 6px ${gradColors[0]}59`;
+      foregroundColor = getContrastTextColor(primaryBg);
+      todayBorderColor = foregroundColor;
     } else if (scores.length === 1) {
       const color = getMoodColorHex(palette, scores[0]);
       backgroundStyle = color;
       boxShadowStyle = `0 2px 5px ${color}4D`;
+      foregroundColor = getContrastTextColor(color);
+      todayBorderColor = foregroundColor;
     }
 
     const tooltip = `${dayNum} ${MONTH_NAMES[month - 1]} ${year}: ${
@@ -126,9 +225,12 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
     }`;
 
     return (
-      <div
+      <button
         key={dateStr}
+        type="button"
         title={tooltip}
+        aria-label={tooltip}
+        aria-pressed={isSelected}
         onClick={() => onSelectDate(dateStr)}
         className={`day-cell ${hasLogged ? 'logged' : ''} ${
           isToday ? 'today' : ''
@@ -137,15 +239,25 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
           borderRadius,
           background: backgroundStyle,
           boxShadow: boxShadowStyle,
+          borderColor: isToday && todayBorderColor ? todayBorderColor : undefined,
         }}
       >
-        <span className="day-cell-number">{dayNum}</span>
+        <span
+          className="day-cell-number"
+          style={foregroundColor ? { color: foregroundColor } : undefined}
+        >
+          {dayNum}
+        </span>
         {hasNotes && (
-          <span className="material-symbols-rounded filled day-cell-note-badge">
+          <span
+            className="material-symbols-rounded filled day-cell-note-badge"
+            aria-hidden="true"
+            style={foregroundColor ? { color: foregroundColor, opacity: 0.9 } : undefined}
+          >
             sticky_note_2
           </span>
         )}
-      </div>
+      </button>
     );
   };
 
@@ -164,7 +276,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
     }
 
     const isCurrentMonth =
-      now.getFullYear() === year && now.getMonth() + 1 === month;
+      todayDate.getFullYear() === year && todayDate.getMonth() + 1 === month;
 
     return (
       <div
@@ -248,6 +360,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
             className="m3-icon-btn-tonal"
             onClick={() => setCurrentMonth((d) => subMonths(d, 1))}
             title="Previous Month"
+            aria-label="Previous month"
           >
             <span className="material-symbols-rounded">chevron_left</span>
           </button>
@@ -272,6 +385,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
             className="m3-icon-btn-tonal"
             onClick={() => setCurrentMonth((d) => addMonths(d, 1))}
             title="Next Month"
+            aria-label="Next month"
           >
             <span className="material-symbols-rounded">chevron_right</span>
           </button>
@@ -342,6 +456,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
               className="m3-icon-btn-tonal"
               onClick={() => setCurrentMonth((d) => subMonths(d, 12))}
               title="Previous Year"
+              aria-label="Previous year"
             >
               <span className="material-symbols-rounded">chevron_left</span>
             </button>
@@ -350,6 +465,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
               className="m3-icon-btn-tonal"
               onClick={() => setCurrentMonth((d) => addMonths(d, 12))}
               title="Next Year"
+              aria-label="Next year"
             >
               <span className="material-symbols-rounded">chevron_right</span>
             </button>
@@ -410,16 +526,22 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                         ? getMoodColorHex(palette, scores[0])
                         : undefined;
 
+                  const pixelLabel = `${dateKey}${
+                    entry ? ` — ${MOOD_LABELS[entry.score]}` : ' — Not logged'
+                  }`;
                   return (
-                    <div
+                    <button
                       key={mIdx}
+                      type="button"
                       className="year-pixel-cell"
                       onClick={() => onSelectDate(dateKey)}
-                      title={`${dateKey}${
-                        entry ? ` — ${MOOD_LABELS[entry.score]}` : ''
-                      }`}
+                      title={pixelLabel}
+                      aria-label={pixelLabel}
+                      aria-pressed={selectedDate === dateKey}
                       style={{
                         background: bg,
+                        border: 'none',
+                        padding: 0,
                         outline:
                           selectedDate === dateKey
                             ? '2px solid #ffffff'
@@ -458,6 +580,19 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
           <button
             type="button"
+            className="m3-btn-tonal"
+            onClick={handleJumpToToday}
+            style={{ padding: '6px 12px', fontSize: 12 }}
+            title="Jump to Today"
+          >
+            <span className="material-symbols-rounded" style={{ fontSize: 16 }}>
+              today
+            </span>
+            Today
+          </button>
+
+          <button
+            type="button"
             className="m3-icon-btn-tonal"
             onClick={() =>
               setViewMode((prev) =>
@@ -475,6 +610,13 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                   ? 'Switch to Year in Pixels'
                   : 'Switch to Continuous Calendar'
             }
+            aria-label={
+              viewMode === 'continuous'
+                ? 'Switch to single month view'
+                : viewMode === 'month'
+                  ? 'Switch to year in pixels'
+                  : 'Switch to continuous calendar'
+            }
           >
             <span className="material-symbols-rounded">
               {viewMode === 'continuous'
@@ -490,6 +632,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
             className="m3-icon-btn"
             onClick={onRefresh}
             title="Reload & Sync"
+            aria-label="Reload and sync"
           >
             <span className="material-symbols-rounded">refresh</span>
           </button>
@@ -499,9 +642,41 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
       {/* Main Calendar Content */}
       {viewMode === 'continuous' && (
         <div className="calendar-months-flow">
-          {continuousMonths.map(({ year, month }) =>
+          <div ref={topSentinelRef} aria-hidden="true" style={{ height: 1 }} />
+          {monthWindow.start > 0 && (
+            <button
+              type="button"
+              className="m3-btn-outlined"
+              onClick={() =>
+                setMonthWindow((prev) => ({
+                  ...prev,
+                  start: Math.max(0, prev.start - WINDOW_STEP),
+                }))
+              }
+              style={{ alignSelf: 'center', fontSize: 12 }}
+            >
+              Load earlier months ({monthWindow.start} more)
+            </button>
+          )}
+          {visibleContinuousMonths.map(({ year, month }) =>
             renderMonthSection(year, month),
           )}
+          {monthWindow.end < continuousMonths.length && (
+            <button
+              type="button"
+              className="m3-btn-outlined"
+              onClick={() =>
+                setMonthWindow((prev) => ({
+                  ...prev,
+                  end: Math.min(continuousMonths.length, prev.end + WINDOW_STEP),
+                }))
+              }
+              style={{ alignSelf: 'center', fontSize: 12 }}
+            >
+              Load newer months ({continuousMonths.length - monthWindow.end} more)
+            </button>
+          )}
+          <div ref={bottomSentinelRef} aria-hidden="true" style={{ height: 1 }} />
         </div>
       )}
 

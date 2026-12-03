@@ -1,5 +1,6 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { E2eeService } from '../services/e2eeService';
+import { useModalFocusTrap } from '../utils/focusTrap';
 
 interface VaultUnlockModalProps {
   isOpen: boolean;
@@ -12,12 +13,32 @@ export const VaultUnlockModal: React.FC<VaultUnlockModalProps> = ({
   onClose,
   onUnlocked,
 }) => {
+  const [mode, setMode] = useState<'passphrase' | 'recovery_kit'>('passphrase');
   const [passphrase, setPassphrase] = useState('');
+  const [recoveryKitJson, setRecoveryKitJson] = useState('');
+  const [kitFileName, setKitFileName] = useState<string | null>(null);
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+
+  useModalFocusTrap(isOpen, dialogRef, onClose);
 
   if (!isOpen) return null;
+
+  const handleKitFileSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setError(null);
+    try {
+      const text = await file.text();
+      setRecoveryKitJson(text);
+      setKitFileName(file.name);
+    } catch {
+      setError('Could not read recovery kit file.');
+    }
+    e.target.value = '';
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -25,17 +46,30 @@ export const VaultUnlockModal: React.FC<VaultUnlockModalProps> = ({
       setError('Please enter your vault password.');
       return;
     }
+    if (mode === 'recovery_kit' && !recoveryKitJson.trim()) {
+      setError('Please upload or paste your recovery kit JSON.');
+      return;
+    }
 
     setLoading(true);
     setError(null);
     try {
-      const success = await E2eeService.unlockWithPassphrase(passphrase.trim());
+      const success =
+        mode === 'recovery_kit'
+          ? await E2eeService.unlockWithRecoveryKit(recoveryKitJson, passphrase)
+          : await E2eeService.unlockWithPassphrase(passphrase);
       if (!success) {
-        setError('Incorrect password. Please verify and try again.');
+        setError(
+          mode === 'recovery_kit'
+            ? 'Invalid recovery kit or incorrect passphrase.'
+            : 'Incorrect password. Please verify and try again.',
+        );
         setLoading(false);
         return;
       }
       setPassphrase('');
+      setRecoveryKitJson('');
+      setKitFileName(null);
       await onUnlocked();
       onClose();
     } catch (err) {
@@ -60,12 +94,14 @@ export const VaultUnlockModal: React.FC<VaultUnlockModalProps> = ({
       }}
     >
       <div
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby="vault-modal-title"
+        tabIndex={-1}
         style={{
           width: '100%',
-          maxWidth: 440,
+          maxWidth: 460,
           background: 'var(--md-sys-color-surface-container, #1e1e24)',
           color: 'var(--md-sys-color-on-surface, #e0e0e6)',
           borderRadius: 24,
@@ -110,11 +146,41 @@ export const VaultUnlockModal: React.FC<VaultUnlockModalProps> = ({
               fontSize: 13.5,
               lineHeight: 1.5,
               color: 'var(--md-sys-color-on-surface-variant, #a0a0ab)',
-              margin: '0 0 20px',
+              margin: '0 0 16px',
             }}
           >
-            Your journal is end-to-end encrypted (zero-knowledge AES-256). Please enter your vault password to decrypt and sync your entries on this device.
+            Your journal is end-to-end encrypted (zero-knowledge AES-256). Unlock with your vault password or an offline recovery kit.
           </p>
+
+          {/* Unlock Method Toggle */}
+          <div className="segmented-group" role="tablist" aria-label="Vault unlock method" style={{ marginBottom: 16 }}>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mode === 'passphrase'}
+              className={`segmented-btn ${mode === 'passphrase' ? 'active' : ''}`}
+              onClick={() => {
+                setMode('passphrase');
+                setError(null);
+              }}
+              style={{ flex: 1, fontSize: 12.5 }}
+            >
+              Passphrase
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mode === 'recovery_kit'}
+              className={`segmented-btn ${mode === 'recovery_kit' ? 'active' : ''}`}
+              onClick={() => {
+                setMode('recovery_kit');
+                setError(null);
+              }}
+              style={{ flex: 1, fontSize: 12.5 }}
+            >
+              Recovery Kit
+            </button>
+          </div>
 
           {error && (
             <div
@@ -139,12 +205,54 @@ export const VaultUnlockModal: React.FC<VaultUnlockModalProps> = ({
           )}
 
           <form onSubmit={handleSubmit}>
+            {mode === 'recovery_kit' && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginBottom: 14 }}>
+                <label
+                  className="m3-btn-tonal"
+                  style={{ cursor: 'pointer', display: 'inline-flex', alignSelf: 'flex-start', fontSize: 12.5 }}
+                >
+                  <span className="material-symbols-rounded" style={{ fontSize: 17 }}>
+                    upload_file
+                  </span>
+                  {kitFileName ? `Loaded: ${kitFileName}` : 'Upload Recovery Kit (.json)'}
+                  <input
+                    type="file"
+                    accept="application/json,.json"
+                    style={{ display: 'none' }}
+                    onChange={(e) => void handleKitFileSelect(e)}
+                  />
+                </label>
+                <textarea
+                  rows={3}
+                  disabled={loading}
+                  placeholder="Or paste recovery kit JSON..."
+                  aria-label="Recovery kit JSON"
+                  value={recoveryKitJson}
+                  onChange={(e) => setRecoveryKitJson(e.target.value)}
+                  style={{
+                    width: '100%',
+                    boxSizing: 'border-box',
+                    padding: '10px 12px',
+                    borderRadius: 12,
+                    border: '1px solid rgba(255, 255, 255, 0.2)',
+                    background: 'var(--md-sys-color-surface, #121216)',
+                    color: 'inherit',
+                    fontSize: 12,
+                    fontFamily: 'monospace',
+                    outline: 'none',
+                    resize: 'vertical',
+                  }}
+                />
+              </div>
+            )}
+
             <div style={{ position: 'relative', marginBottom: 20 }}>
               <input
                 type={showPassword ? 'text' : 'password'}
-                autoFocus
+                autoFocus={mode === 'passphrase'}
                 disabled={loading}
                 placeholder="Enter vault password"
+                aria-label="Vault password"
                 value={passphrase}
                 onChange={(e) => setPassphrase(e.target.value)}
                 style={{
@@ -203,7 +311,11 @@ export const VaultUnlockModal: React.FC<VaultUnlockModalProps> = ({
               </button>
               <button
                 type="submit"
-                disabled={loading || !passphrase.trim()}
+                disabled={
+                  loading ||
+                  !passphrase.trim() ||
+                  (mode === 'recovery_kit' && !recoveryKitJson.trim())
+                }
                 className="m3-btn-filled"
                 style={{
                   padding: '8px 20px',
@@ -221,7 +333,13 @@ export const VaultUnlockModal: React.FC<VaultUnlockModalProps> = ({
                     sync
                   </span>
                 )}
-                <span>{loading ? 'Decrypting...' : 'Unlock & Sync'}</span>
+                <span>
+                  {loading
+                    ? 'Decrypting...'
+                    : mode === 'recovery_kit'
+                      ? 'Unlock with Kit'
+                      : 'Unlock & Sync'}
+                </span>
               </button>
             </div>
           </form>

@@ -109,6 +109,25 @@ interface EChartBoxProps {
   exportName?: string;
   onPointClick?: (params: EChartClickParams) => void;
   ariaLabel?: string;
+  /** Change this key only when structural axes/range change and zoom should reset. */
+  resetKey?: string;
+}
+
+function applyPreservedZoom(
+  option: EChartsCoreOption,
+  zoom: { start: number; end: number } | null,
+): EChartsCoreOption {
+  if (!zoom) return option;
+  const dz = (option as { dataZoom?: unknown }).dataZoom;
+  if (!Array.isArray(dz) || dz.length === 0) return option;
+  return {
+    ...option,
+    dataZoom: dz.map((item) =>
+      item && typeof item === 'object'
+        ? { ...(item as Record<string, unknown>), start: zoom.start, end: zoom.end }
+        : item,
+    ),
+  };
 }
 
 export const EChartBox: React.FC<EChartBoxProps> = ({
@@ -117,11 +136,14 @@ export const EChartBox: React.FC<EChartBoxProps> = ({
   exportName,
   onPointClick,
   ariaLabel,
+  resetKey,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const instanceRef = useRef<echarts.ECharts | null>(null);
   const clickHandlerRef = useRef(onPointClick);
   clickHandlerRef.current = onPointClick;
+  const savedZoomRef = useRef<{ start: number; end: number } | null>(null);
+  const prevResetKeyRef = useRef<string | undefined>(resetKey);
 
   useEffect(() => {
     const el = containerRef.current;
@@ -146,6 +168,17 @@ export const EChartBox: React.FC<EChartBoxProps> = ({
           value: params.value,
           data: params.data,
         });
+      });
+      chart.on('datazoom', (params: unknown) => {
+        const p = params as {
+          start?: number;
+          end?: number;
+          batch?: Array<{ start?: number; end?: number }>;
+        };
+        const first = Array.isArray(p?.batch) && p.batch.length > 0 ? p.batch[0] : p;
+        if (typeof first?.start === 'number' && typeof first?.end === 'number') {
+          savedZoomRef.current = { start: first.start, end: first.end };
+        }
       });
     } catch {
       instanceRef.current = null;
@@ -178,8 +211,20 @@ export const EChartBox: React.FC<EChartBoxProps> = ({
   useEffect(() => {
     const chart = instanceRef.current;
     if (!chart) return;
-    chart.setOption(option, { notMerge: true, lazyUpdate: true });
-  }, [option]);
+    const structuralReset = prevResetKeyRef.current !== resetKey;
+    prevResetKeyRef.current = resetKey;
+    if (structuralReset) {
+      savedZoomRef.current = null;
+      chart.setOption(option, { notMerge: true, lazyUpdate: true });
+      return;
+    }
+    const mergedOption = applyPreservedZoom(option, savedZoomRef.current);
+    chart.setOption(mergedOption, {
+      notMerge: false,
+      replaceMerge: ['series'],
+      lazyUpdate: true,
+    });
+  }, [option, resetKey]);
 
   const handleSavePng = () => {
     const chart = instanceRef.current;

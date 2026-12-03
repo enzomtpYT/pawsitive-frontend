@@ -1,17 +1,39 @@
 export type ThemeMode = 'system' | 'light' | 'dark' | 'amoled';
 
+export interface AudioAttachment {
+  id: string;
+  url?: string;
+  duration_ms: number;
+  transcript?: string | null;
+  mime_type?: string | null;
+  created_at?: number;
+}
+
+export interface HealthMetrics {
+  sleep_minutes?: number;
+  deep_sleep_min?: number;
+  rem_sleep_min?: number;
+  steps?: number;
+  active_kcal?: number;
+  hrv_rmssd_ms?: number;
+  resting_hr?: number;
+}
+
 export interface DayEntry {
   id: string;
   user_id?: string | null;
   date: string; // YYYY-MM-DD
   score: number; // 1 to 5
   scores: number[]; // Intra-day mood progression
+  score_timestamps?: number[]; // Optional epoch ms parallel to `scores`
   palette_id: string;
   notes: string | null;
   tags: string[];
   emotions: string[];
   images: string[];
+  audio_notes?: AudioAttachment[];
   habits: Record<string, number>;
+  health_metrics?: HealthMetrics;
   created_at: number;
   updated_at: number;
   is_synced: boolean;
@@ -21,6 +43,8 @@ export interface DayEntry {
   payload?: string | null;
 }
 
+export type GoalPeriod = 'daily' | 'weekly';
+
 export interface TagCategory {
   id: string;
   name: string;
@@ -29,6 +53,8 @@ export interface TagCategory {
   unit?: string | null;
   icon_code?: number | null;
   sort_order?: number;
+  goal_value?: number | null;
+  goal_period?: GoalPeriod | null;
   is_default: boolean;
   created_at: number;
   updated_at: number;
@@ -64,6 +90,7 @@ export interface Reminder {
   body: string;
   time: string; // "HH:mm"
   days: number[]; // 1..7 (Mon..Sun)
+  skip_if_logged?: boolean;
   is_enabled: boolean;
   created_at: number;
   updated_at: number;
@@ -108,4 +135,22 @@ export interface ApiTokenInfo {
   is_revoked: boolean;
   created_at: number;
   raw_token?: string;
+}
+
+export interface AuthSessionInfo {
+  id: string;
+  jti: string;
+  client_id: string | null;
+  token_class: string;
+  scopes: string[];
+  created_at: number;
+  expires_at: number;
+}
+
+export interface OAuthProviderInfo {
+  provider: string;
+  provider_email: string | null;
+  provider_username: string | null;
+  created_at: number;
+  updated_at: number;
 }

@@ -1,13 +1,19 @@
-import React, { useDeferredValue, useEffect, useMemo, useState } from 'react';
-import { DayEntry, MoodPalette } from '../types/models';
+import React, { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import { DayEntry, MoodPalette, TagCategory } from '../types/models';
 import { MarkdownView } from './MarkdownView';
-import { getMoodColorHex, MOOD_LABELS } from '../theme/palettes';
+import { OnThisDayCard } from './OnThisDayCard';
+import { getContrastTextColor, getMoodColorHex, MOOD_LABELS } from '../theme/palettes';
+import { isDisplayablePhotoRef, usePhotoUrl } from '../utils/photoResolver';
+import { formatHabitValue, triggerFileDownload } from '../utils/statsAnalytics';
 
 interface DiaryViewProps {
   entries: DayEntry[];
   palette: MoodPalette;
+  categories?: TagCategory[];
   selectedDate: string;
   onSelectDate: (dateStr: string) => void;
+  onBulkTag?: (dates: string[], tagName: string) => Promise<void>;
+  onBulkDelete?: (dates: string[]) => Promise<void>;
 }
 
 function formatDiaryDate(dateStr: string): string {
@@ -15,21 +21,98 @@ function formatDiaryDate(dateStr: string): string {
   return `${d}/${m}/${y}`;
 }
 
+const DiaryPhotoThumb: React.FC<{ img: string; alt: string }> = ({ img, alt }) => {
+  const url = usePhotoUrl(img);
+  const [errored, setErrored] = useState(false);
+
+  if (!url || errored) {
+    return (
+      <div
+        style={{
+          width: 56,
+          height: 56,
+          borderRadius: 10,
+          background: 'var(--md-sys-color-surface-container-high)',
+          color: 'var(--md-sys-color-outline)',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          flexShrink: 0,
+        }}
+      >
+        <span className="material-symbols-rounded" style={{ fontSize: 18 }}>
+          {errored ? 'broken_image' : 'image'}
+        </span>
+      </div>
+    );
+  }
+
+  return (
+    <img
+      src={url}
+      alt={alt}
+      loading="lazy"
+      decoding="async"
+      onError={() => setErrored(true)}
+      style={{
+        width: 56,
+        height: 56,
+        borderRadius: 10,
+        objectFit: 'cover',
+        flexShrink: 0,
+        border: '1px solid rgba(255,255,255,0.08)',
+      }}
+    />
+  );
+};
+
 export const DiaryView: React.FC<DiaryViewProps> = ({
   entries,
   palette,
+  categories = [],
   selectedDate,
   onSelectDate,
+  onBulkTag,
+  onBulkDelete,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const deferredSearchQuery = useDeferredValue(searchQuery);
   const [filterScore, setFilterScore] = useState<number | null>(null);
   const [filterTag, setFilterTag] = useState<string | null>(null);
+  const [tagSearch, setTagSearch] = useState('');
+  const [fromDate, setFromDate] = useState('');
+  const [toDate, setToDate] = useState('');
   const [visibleCount, setVisibleCount] = useState<number>(30);
+
+  // Bulk selection state
+  const [bulkMode, setBulkMode] = useState(false);
+  const [selectedDates, setSelectedDates] = useState<Set<string>>(() => new Set());
+  const [bulkTagInput, setBulkTagInput] = useState('');
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    const onFocusSearch = () => {
+      searchInputRef.current?.focus();
+    };
+    window.addEventListener('pawsitive:focus-diary-search', onFocusSearch);
+    return () => window.removeEventListener('pawsitive:focus-diary-search', onFocusSearch);
+  }, []);
 
   useEffect(() => {
     setVisibleCount(30);
-  }, [deferredSearchQuery, filterScore, filterTag]);
+  }, [deferredSearchQuery, filterScore, filterTag, fromDate, toDate]);
+
+  const habitCategoryMap = useMemo(() => {
+    const byKey = new Map<string, TagCategory>();
+    for (const c of categories) {
+      if (c.is_deleted || (c.type !== 'counter' && c.type !== 'duration')) continue;
+      byKey.set(c.id, c);
+      byKey.set(c.name, c);
+      byKey.set(c.name.trim().toLowerCase(), c);
+    }
+    return byKey;
+  }, [categories]);
 
   const allTags = useMemo(() => {
     const set = new Set<string>();
@@ -39,8 +122,14 @@ export const DiaryView: React.FC<DiaryViewProps> = ({
         e.emotions?.forEach((em) => set.add(em));
       }
     });
-    return Array.from(set).sort();
+    return Array.from(set).sort((a, b) => a.localeCompare(b));
   }, [entries]);
+
+  const displayedTags = useMemo(() => {
+    const q = tagSearch.trim().toLowerCase();
+    if (!q) return allTags;
+    return allTags.filter((t) => t.toLowerCase().includes(q));
+  }, [allTags, tagSearch]);
 
   const sortedEntries = useMemo(() => {
     return entries
@@ -51,6 +140,8 @@ export const DiaryView: React.FC<DiaryViewProps> = ({
       )
       .filter((e) => {
         if (filterScore !== null && e.score !== filterScore) return false;
+        if (fromDate && e.date < fromDate) return false;
+        if (toDate && e.date > toDate) return false;
         if (
           filterTag !== null &&
           !e.tags?.includes(filterTag) &&
@@ -69,61 +160,188 @@ export const DiaryView: React.FC<DiaryViewProps> = ({
         return true;
       })
       .sort((a, b) => b.date.localeCompare(a.date));
-  }, [entries, deferredSearchQuery, filterScore, filterTag]);
+  }, [entries, deferredSearchQuery, filterScore, filterTag, fromDate, toDate]);
 
   const visibleEntries = useMemo(
     () => sortedEntries.slice(0, visibleCount),
     [sortedEntries, visibleCount],
   );
 
+  const toggleSelectDate = (date: string) => {
+    setSelectedDates((prev) => {
+      const next = new Set(prev);
+      if (next.has(date)) next.delete(date);
+      else next.add(date);
+      return next;
+    });
+  };
+
+  const handleToggleBulkMode = () => {
+    setBulkMode((prev) => {
+      if (prev) setSelectedDates(new Set());
+      return !prev;
+    });
+  };
+
+  const handleSelectAllFiltered = () => {
+    if (selectedDates.size === sortedEntries.length) {
+      setSelectedDates(new Set());
+    } else {
+      setSelectedDates(new Set(sortedEntries.map((e) => e.date)));
+    }
+  };
+
+  const handleBulkExport = () => {
+    const selected = sortedEntries.filter((e) => selectedDates.has(e.date));
+    if (selected.length === 0) return;
+    triggerFileDownload(
+      `pawsitive-diary-selection-${new Date().toISOString().slice(0, 10)}.json`,
+      JSON.stringify({ version: 2, exported_at: new Date().toISOString(), entries: selected }, null, 2),
+      'application/json;charset=utf-8;',
+    );
+  };
+
+  const handleApplyBulkTag = async () => {
+    const tag = bulkTagInput.trim();
+    if (!tag || selectedDates.size === 0 || !onBulkTag) return;
+    setBulkBusy(true);
+    try {
+      await onBulkTag(Array.from(selectedDates), tag);
+      setBulkTagInput('');
+    } finally {
+      setBulkBusy(false);
+    }
+  };
+
+  const handleApplyBulkDelete = async () => {
+    if (selectedDates.size === 0 || !onBulkDelete) return;
+    if (
+      !window.confirm(
+        `Delete ${selectedDates.size} selected journal ${selectedDates.size === 1 ? 'entry' : 'entries'}?`,
+      )
+    ) {
+      return;
+    }
+    setBulkBusy(true);
+    try {
+      await onBulkDelete(Array.from(selectedDates));
+      setSelectedDates(new Set());
+      setBulkMode(false);
+    } finally {
+      setBulkBusy(false);
+    }
+  };
+
+  const hasActiveFilters = Boolean(
+    searchQuery.trim() || filterScore !== null || filterTag || fromDate || toDate,
+  );
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-      {/* Search & Filters Card */}
+      {/* Search, Date Range, Mood & Full Tag Filters Card */}
       <div
         className="m3-card"
         style={{ display: 'flex', flexDirection: 'column', gap: 12 }}
       >
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: 10,
-            background: 'var(--md-sys-color-surface)',
-            border: '1px solid rgba(255,255,255,0.08)',
-            borderRadius: 999,
-            padding: '10px 16px',
-          }}
-        >
-          <span
-            className="material-symbols-rounded"
-            style={{ color: 'var(--md-sys-color-outline)' }}
-          >
-            search
-          </span>
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search notes, tags, or dates..."
+        <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+          <div
             style={{
               flex: 1,
-              background: 'transparent',
-              border: 'none',
-              color: 'var(--md-sys-color-on-surface)',
-              fontSize: 14,
-              outline: 'none',
+              minWidth: 200,
+              display: 'flex',
+              alignItems: 'center',
+              gap: 10,
+              background: 'var(--md-sys-color-surface)',
+              border: '1px solid rgba(255,255,255,0.08)',
+              borderRadius: 999,
+              padding: '8px 14px',
             }}
-          />
-          {searchQuery && (
+          >
+            <span
+              className="material-symbols-rounded"
+              style={{ color: 'var(--md-sys-color-outline)' }}
+            >
+              search
+            </span>
+            <input
+              ref={searchInputRef}
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search notes, tags, or dates... (/)"
+              aria-label="Search diary entries"
+              style={{
+                flex: 1,
+                background: 'transparent',
+                border: 'none',
+                color: 'var(--md-sys-color-on-surface)',
+                fontSize: 14,
+                outline: 'none',
+              }}
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                className="m3-icon-btn"
+                onClick={() => setSearchQuery('')}
+                aria-label="Clear search"
+                style={{ width: 28, height: 28 }}
+              >
+                <span className="material-symbols-rounded" style={{ fontSize: 18 }}>
+                  close
+                </span>
+              </button>
+            )}
+          </div>
+
+          <button
+            type="button"
+            className={bulkMode ? 'm3-btn-filled' : 'm3-btn-outlined'}
+            onClick={handleToggleBulkMode}
+            style={{ padding: '8px 14px', fontSize: 12.5 }}
+          >
+            <span className="material-symbols-rounded" style={{ fontSize: 17 }}>
+              checklist
+            </span>
+            {bulkMode ? 'Done Selecting' : 'Select'}
+          </button>
+        </div>
+
+        {/* Date Range Filter */}
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
+          <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--md-sys-color-on-surface-variant)' }}>
+            From
+            <input
+              type="date"
+              aria-label="Filter from date"
+              value={fromDate}
+              onChange={(e) => setFromDate(e.target.value)}
+              className="m3-input"
+              style={{ width: 'auto', padding: '4px 8px', fontSize: 12 }}
+            />
+          </label>
+          <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--md-sys-color-on-surface-variant)' }}>
+            To
+            <input
+              type="date"
+              aria-label="Filter to date"
+              value={toDate}
+              onChange={(e) => setToDate(e.target.value)}
+              className="m3-input"
+              style={{ width: 'auto', padding: '4px 8px', fontSize: 12 }}
+            />
+          </label>
+          {(fromDate || toDate) && (
             <button
               type="button"
-              className="m3-icon-btn"
-              onClick={() => setSearchQuery('')}
-              style={{ width: 28, height: 28 }}
+              className="tag-chip"
+              style={{ fontSize: 11.5, padding: '4px 10px' }}
+              onClick={() => {
+                setFromDate('');
+                setToDate('');
+              }}
             >
-              <span className="material-symbols-rounded" style={{ fontSize: 18 }}>
-                close
-              </span>
+              Clear Dates
             </button>
           )}
         </div>
@@ -165,24 +383,122 @@ export const DiaryView: React.FC<DiaryViewProps> = ({
           ))}
         </div>
 
+        {/* Full Tag & Emotion Picker (uncapped) */}
         {allTags.length > 0 && (
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-            {allTags.slice(0, 12).map((tag) => (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+            {allTags.length > 12 && (
+              <input
+                type="text"
+                value={tagSearch}
+                onChange={(e) => setTagSearch(e.target.value)}
+                placeholder={`Filter ${allTags.length} tags & emotions...`}
+                aria-label="Filter tag chips"
+                className="m3-input"
+                style={{ maxWidth: 260, padding: '5px 10px', fontSize: 12 }}
+              />
+            )}
+            <div
+              style={{
+                display: 'flex',
+                flexWrap: 'wrap',
+                gap: 6,
+                maxHeight: 120,
+                overflowY: 'auto',
+              }}
+            >
+              {displayedTags.map((tag) => (
+                <button
+                  key={tag}
+                  type="button"
+                  className={`tag-chip ${filterTag === tag ? 'selected' : ''}`}
+                  style={{ fontSize: 12, padding: '4px 10px' }}
+                  onClick={() => setFilterTag(filterTag === tag ? null : tag)}
+                >
+                  #{tag}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* Bulk Actions Toolbar */}
+        {bulkMode && (
+          <div
+            className="m3-surface-inset"
+            style={{
+              display: 'flex',
+              flexWrap: 'wrap',
+              gap: 8,
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              padding: '10px 12px',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
               <button
-                key={tag}
                 type="button"
-                className={`tag-chip ${filterTag === tag ? 'selected' : ''}`}
-                style={{ fontSize: 12, padding: '4px 10px' }}
-                onClick={() => setFilterTag(filterTag === tag ? null : tag)}
+                className="m3-btn-outlined"
+                style={{ padding: '4px 10px', fontSize: 12 }}
+                onClick={handleSelectAllFiltered}
               >
-                #{tag}
+                {selectedDates.size === sortedEntries.length && sortedEntries.length > 0
+                  ? 'Deselect All'
+                  : `Select All (${sortedEntries.length})`}
               </button>
-            ))}
+              <span style={{ fontSize: 12.5, fontWeight: 600 }}>
+                {selectedDates.size} selected
+              </span>
+            </div>
+
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
+              {onBulkTag && (
+                <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                  <input
+                    type="text"
+                    value={bulkTagInput}
+                    onChange={(e) => setBulkTagInput(e.target.value)}
+                    placeholder="Tag to add..."
+                    aria-label="Bulk tag name"
+                    className="m3-input"
+                    style={{ width: 140, padding: '5px 8px', fontSize: 12 }}
+                  />
+                  <button
+                    type="button"
+                    className="m3-btn-tonal"
+                    disabled={bulkBusy || selectedDates.size === 0 || !bulkTagInput.trim()}
+                    onClick={() => void handleApplyBulkTag()}
+                    style={{ padding: '5px 10px', fontSize: 12 }}
+                  >
+                    Add Tag
+                  </button>
+                </div>
+              )}
+              <button
+                type="button"
+                className="m3-btn-outlined"
+                disabled={selectedDates.size === 0}
+                onClick={handleBulkExport}
+                style={{ padding: '5px 10px', fontSize: 12 }}
+              >
+                Export Selected
+              </button>
+              {onBulkDelete && (
+                <button
+                  type="button"
+                  className="m3-btn-outlined"
+                  disabled={bulkBusy || selectedDates.size === 0}
+                  onClick={() => void handleApplyBulkDelete()}
+                  style={{ padding: '5px 10px', fontSize: 12, color: 'var(--md-sys-color-error)' }}
+                >
+                  Delete Selected
+                </button>
+              )}
+            </div>
           </div>
         )}
       </div>
 
-      {/* Timeline List matching App/lib/features/diary/presentation/screens/diary_screen.dart */}
+      {/* Timeline List */}
       {sortedEntries.length === 0 ? (
         <div className="m3-card" style={{ textAlign: 'center', padding: 48 }}>
           <span
@@ -203,52 +519,131 @@ export const DiaryView: React.FC<DiaryViewProps> = ({
         </div>
       ) : (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          {!hasActiveFilters && (
+            <OnThisDayCard
+              entries={entries}
+              palette={palette}
+              onSelectDate={onSelectDate}
+            />
+          )}
           {visibleEntries.map((entry) => {
+            const scores =
+              entry.scores && entry.scores.length > 0 ? entry.scores : [entry.score];
             const color = getMoodColorHex(palette, entry.score);
+            const gradColors = scores.map((s) => getMoodColorHex(palette, s));
+            const primaryBg =
+              gradColors.length > 1
+                ? gradColors[Math.floor(gradColors.length / 2)]
+                : color;
+            const avatarTextColor = getContrastTextColor(primaryBg);
+            const avatarBg =
+              gradColors.length > 1
+                ? `linear-gradient(135deg, ${gradColors.join(', ')})`
+                : color;
             const isSelected = selectedDate === entry.date;
+            const isChecked = selectedDates.has(entry.date);
+
+            const habitPills = Object.entries(entry.habits || {})
+              .filter(([, val]) => typeof val === 'number' && val > 0)
+              .map(([key, val]) => {
+                const cat =
+                  habitCategoryMap.get(key) ??
+                  habitCategoryMap.get(key.trim().toLowerCase());
+                const type: 'counter' | 'duration' =
+                  cat?.type === 'duration' ? 'duration' : 'counter';
+                const unit = cat?.unit?.trim() || (type === 'duration' ? 'min' : 'count');
+                return {
+                  key,
+                  label: cat?.name || key,
+                  formatted: formatHabitValue(val, type, unit),
+                  icon: type === 'duration' ? 'timer' : 'water_drop',
+                };
+              });
+
+            const displayablePhotos = (entry.images || []).filter((img) =>
+              isDisplayablePhotoRef(img),
+            );
 
             return (
               <div
                 key={entry.date}
                 className="m3-card"
-                onClick={() => onSelectDate(entry.date)}
+                onClick={() => {
+                  if (bulkMode) toggleSelectDate(entry.date);
+                  else onSelectDate(entry.date);
+                }}
                 style={{
                   cursor: 'pointer',
                   padding: 16,
-                  borderColor: isSelected
-                    ? 'var(--md-sys-color-primary)'
-                    : undefined,
+                  borderColor:
+                    isChecked || isSelected
+                      ? 'var(--md-sys-color-primary)'
+                      : undefined,
                 }}
               >
-                {/* Header: Colored Circle Avatar with Score + Date + Mood Pill */}
+                {/* Header: Checkbox (bulk) + Gradient Mood Circle + Date + Intra-day Dots + Mood Pill */}
                 <div
                   style={{
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'space-between',
                     gap: 12,
+                    flexWrap: 'wrap',
                   }}
                 >
                   <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                    {bulkMode && (
+                      <input
+                        type="checkbox"
+                        checked={isChecked}
+                        onChange={() => toggleSelectDate(entry.date)}
+                        onClick={(e) => e.stopPropagation()}
+                        aria-label={`Select entry ${entry.date}`}
+                        style={{ accentColor: 'var(--md-sys-color-primary)', width: 16, height: 16 }}
+                      />
+                    )}
                     <div
                       style={{
                         width: 32,
                         height: 32,
                         borderRadius: '50%',
-                        background: color,
-                        color: '#fff',
+                        background: avatarBg,
+                        color: avatarTextColor,
                         fontWeight: 700,
                         fontSize: 14,
                         display: 'flex',
                         alignItems: 'center',
                         justifyContent: 'center',
+                        flexShrink: 0,
                       }}
                     >
                       {entry.score}
                     </div>
-                    <span style={{ fontWeight: 700, fontSize: 16 }}>
-                      {formatDiaryDate(entry.date)}
-                    </span>
+                    <div>
+                      <span style={{ fontWeight: 700, fontSize: 16 }}>
+                        {formatDiaryDate(entry.date)}
+                      </span>
+                      {scores.length > 1 && (
+                        <div
+                          aria-label={`Intra-day mood progression: ${scores.join(', ')}`}
+                          style={{ display: 'flex', alignItems: 'center', gap: 4, marginTop: 2 }}
+                        >
+                          {scores.map((s, idx) => (
+                            <span
+                              key={idx}
+                              title={`Check-in #${idx + 1}: ${MOOD_LABELS[s] || s}`}
+                              style={{
+                                width: 8,
+                                height: 8,
+                                borderRadius: '50%',
+                                background: getMoodColorHex(palette, s),
+                                display: 'inline-block',
+                              }}
+                            />
+                          ))}
+                        </div>
+                      )}
+                    </div>
                   </div>
 
                   <span
@@ -272,6 +667,61 @@ export const DiaryView: React.FC<DiaryViewProps> = ({
                   </div>
                 )}
 
+                {/* Photo Memory Thumbnails */}
+                {displayablePhotos.length > 0 && (
+                  <div
+                    style={{
+                      display: 'flex',
+                      gap: 8,
+                      marginTop: 12,
+                      overflowX: 'auto',
+                    }}
+                  >
+                    {displayablePhotos.slice(0, 4).map((img, idx) => (
+                      <DiaryPhotoThumb
+                        key={`${entry.date}-img-${idx}`}
+                        img={img}
+                        alt={`Memory ${idx + 1} for ${entry.date}`}
+                      />
+                    ))}
+                  </div>
+                )}
+
+                {/* Habit Summary Pills */}
+                {habitPills.length > 0 && (
+                  <div
+                    style={{
+                      display: 'flex',
+                      flexWrap: 'wrap',
+                      gap: 8,
+                      marginTop: 10,
+                    }}
+                  >
+                    {habitPills.map((h) => (
+                      <span
+                        key={h.key}
+                        style={{
+                          padding: '3px 9px',
+                          borderRadius: 8,
+                          background: 'rgba(20, 184, 166, 0.12)',
+                          border: '1px solid rgba(20, 184, 166, 0.25)',
+                          fontSize: 11.5,
+                          fontWeight: 600,
+                          color: 'var(--md-sys-color-primary)',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 4,
+                        }}
+                      >
+                        <span className="material-symbols-rounded" style={{ fontSize: 14 }}>
+                          {h.icon}
+                        </span>
+                        {h.label}: {h.formatted}
+                      </span>
+                    ))}
+                  </div>
+                )}
+
                 {/* Emotions */}
                 {entry.emotions && entry.emotions.length > 0 && (
                   <div
@@ -279,7 +729,7 @@ export const DiaryView: React.FC<DiaryViewProps> = ({
                       display: 'flex',
                       flexWrap: 'wrap',
                       gap: 8,
-                      marginTop: 12,
+                      marginTop: 10,
                     }}
                   >
                     {entry.emotions.map((emotion) => (
@@ -316,7 +766,7 @@ export const DiaryView: React.FC<DiaryViewProps> = ({
                       display: 'flex',
                       flexWrap: 'wrap',
                       gap: 8,
-                      marginTop: entry.emotions && entry.emotions.length > 0 ? 8 : 12,
+                      marginTop: 8,
                     }}
                   >
                     {entry.tags.map((tag) => (

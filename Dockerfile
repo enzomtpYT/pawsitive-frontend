@@ -16,18 +16,31 @@ FROM nginx:stable-alpine
 
 COPY --from=builder /app/dist /usr/share/nginx/html
 
-# Clean SPA nginx config
+# Clean hardened SPA nginx config with strict security headers
 RUN printf 'server {\n\
   listen 80;\n\
   server_name localhost;\n\
+  server_tokens off;\n\
   root /usr/share/nginx/html;\n\
   index index.html;\n\
+\n\
+  add_header Content-Security-Policy "default-src '\''self'\''; script-src '\''self'\''; style-src '\''self'\'' '\''unsafe-inline'\'' https://fonts.googleapis.com; font-src '\''self'\'' https://fonts.gstatic.com data:; img-src '\''self'\'' data: blob:; connect-src '\''self'\'' https: wss: ws:; frame-ancestors '\''none'\''; base-uri '\''self'\''; form-action '\''self'\'';" always;\n\
+  add_header X-Content-Type-Options "nosniff" always;\n\
+  add_header Referrer-Policy "strict-origin-when-cross-origin" always;\n\
+  add_header Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=(), usb=()" always;\n\
+  add_header X-Frame-Options "DENY" always;\n\
+\n\
   location / {\n\
     try_files $uri $uri/ /index.html;\n\
   }\n\
   location ~* \\.(?:css|js|woff2?|svg|png|jpg|ico)$ {\n\
     expires 1y;\n\
-    add_header Cache-Control "public, immutable";\n\
+    add_header Cache-Control "public, immutable" always;\n\
+    add_header Content-Security-Policy "default-src '\''self'\''; script-src '\''self'\''; style-src '\''self'\'' '\''unsafe-inline'\'' https://fonts.googleapis.com; font-src '\''self'\'' https://fonts.gstatic.com data:; img-src '\''self'\'' data: blob:; connect-src '\''self'\'' https: wss: ws:; frame-ancestors '\''none'\''; base-uri '\''self'\''; form-action '\''self'\'';" always;\n\
+    add_header X-Content-Type-Options "nosniff" always;\n\
+    add_header Referrer-Policy "strict-origin-when-cross-origin" always;\n\
+    add_header Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=(), usb=()" always;\n\
+    add_header X-Frame-Options "DENY" always;\n\
   }\n\
 }\n' > /etc/nginx/conf.d/default.conf
 

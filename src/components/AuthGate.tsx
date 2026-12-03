@@ -54,10 +54,18 @@ export const AuthGate: React.FC<AuthGateProps> = ({ onAuthenticated }) => {
     }
   }, [onAuthenticated]);
 
+  const resolvedServerHost = (() => {
+    try {
+      return new URL(serverUrl).host;
+    } catch {
+      return 'Configured Backend';
+    }
+  })();
+
   const handleVoidAuthClick = async () => {
     setErrorText(null);
     setLoading(true);
-    setStatusText('Redirecting to VoidAuth (auth.example.com)...');
+    setStatusText(`Redirecting to OIDC provider via ${resolvedServerHost}...`);
     try {
       AuthService.setBackendUrl(serverUrl);
       await AuthService.startVoidAuthLogin();
@@ -67,7 +75,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({ onAuthenticated }) => {
       setErrorText(
         err instanceof Error
           ? err.message
-          : 'Could not reach backend server to start VoidAuth login.',
+          : 'Could not reach backend server to start OIDC login.',
       );
     }
   };
@@ -227,7 +235,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({ onAuthenticated }) => {
               color: 'var(--md-sys-color-on-surface-variant)',
             }}
           >
-            OIDC Provider: <strong>auth.example.com</strong>
+            Server: <strong>{resolvedServerHost}</strong> · Configured OIDC Provider
           </div>
         </div>
 

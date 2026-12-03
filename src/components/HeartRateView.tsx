@@ -1,7 +1,11 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { AuthService } from '../services/authService';
+import { computeHrvMetrics, parseBleHeartRateMeasurementFull } from '../utils/hrv';
+import { parseSafeOverlayStyles } from '../utils/security';
 import {
+  buildWidgetOverlayUrl,
   renderWidgetIcon,
+  resolveActiveImageThreshold,
   resolveBeatAnimation,
   resolveNumberAnimation,
   resolveWidgetColor,
@@ -11,7 +15,9 @@ import {
   type WidgetBeatAnimation,
   type WidgetConfiguration,
   type WidgetIconType,
+  type WidgetImageThreshold,
   type WidgetNumberAnimation,
+  type WidgetRangeColor,
 } from './WidgetOverlayView';
 
 export {
@@ -103,7 +109,7 @@ const OVERLAY_PRESETS: {
     beat: 'glow',
     numAnim: 'fade',
     showLabel: true,
-    css: 'text-shadow: 0 0 10px #00E5FF, 0 0 20px #00E5FF;',
+    css: '.telemetry-widget-overlay { text-shadow: 0 0 10px #00E5FF, 0 0 20px #00E5FF; }',
   },
   {
     id: 'high-contrast',
@@ -114,7 +120,7 @@ const OVERLAY_PRESETS: {
     beat: 'bounce',
     numAnim: 'slide',
     showLabel: true,
-    css: 'letter-spacing: 2px; font-weight: 900;',
+    css: '.telemetry-widget-overlay { letter-spacing: 2px; font-weight: 900; }',
   },
   {
     id: 'mono',
@@ -125,7 +131,7 @@ const OVERLAY_PRESETS: {
     beat: 'smooth',
     numAnim: 'fade',
     showLabel: false,
-    css: 'letter-spacing: -1px;',
+    css: '.telemetry-widget-overlay { letter-spacing: -1px; }',
   },
   {
     id: 'rose',
@@ -150,17 +156,23 @@ function getDefaultWsUrl(): string {
  * Bit 0 of flags (byte 0) indicates whether BPM is uint8 (0) or uint16 LE (1).
  */
 export function parseBleHeartRateMeasurement(bytes: Uint8Array): number {
-  if (bytes.length < 2) {
-    return 0;
-  }
-  const flags = bytes[0];
-  const isUint16 = (flags & 0x01) !== 0;
-  if (isUint16) {
-    if (bytes.length < 3) return 0;
-    return bytes[1] | (bytes[2] << 8);
-  }
-  return bytes[1];
+  return parseBleHeartRateMeasurementFull(bytes).bpm;
 }
+
+const DEFAULT_RANGE_COLORS: WidgetRangeColor[] = [
+  { min_bpm: 30, max_bpm: 99, color: '#66BB6A' },
+  { min_bpm: 100, max_bpm: 139, color: '#FFA726' },
+  { min_bpm: 140, max_bpm: 240, color: '#EF5350' },
+];
+
+const OVERLAY_FONT_FAMILIES = [
+  { label: 'Inter (Default)', value: 'Inter, system-ui, sans-serif' },
+  { label: 'DM Sans', value: '"DM Sans", system-ui, sans-serif' },
+  { label: 'JetBrains Mono', value: '"JetBrains Mono", ui-monospace, monospace' },
+  { label: 'Space Grotesk', value: '"Space Grotesk", system-ui, sans-serif' },
+  { label: 'Georgia Serif', value: 'Georgia, serif' },
+  { label: 'Impact Bold', value: 'Impact, Haettenschweiler, sans-serif' },
+];
 
 export const HeartRateView: React.FC = () => {
   const [activeSubTab, setActiveSubTab] = useState<TelemetrySubTab>('monitor');
@@ -193,6 +205,8 @@ export const HeartRateView: React.FC = () => {
 
   const [connected, setConnected] = useState(false);
   const [samples, setSamples] = useState<HeartRateSample[]>([]);
+  const [rrBufferMs, setRrBufferMs] = useState<number[]>([]);
+  const [liveServerHrvRmssd, setLiveServerHrvRmssd] = useState<number | null>(null);
   const [batteryPercent, setBatteryPercent] = useState<number | null>(null);
   const [ingestionPaused, setIngestionPaused] = useState<boolean>(false);
   const [statusMessage, setStatusMessage] = useState<string>(
@@ -211,8 +225,11 @@ export const HeartRateView: React.FC = () => {
 
   // Broadcast Widgets & OBS Overlays Studio State
   const [widgets, setWidgets] = useState<TelemetryWidget[]>([]);
+  const [editingWidgetId, setEditingWidgetId] = useState<string | null>(null);
+  const [rotatingWidgetId, setRotatingWidgetId] = useState<string | null>(null);
   const [createdOverlay, setCreatedOverlay] = useState<{ id: string; name: string; url: string } | null>(null);
   const [newWidgetName, setNewWidgetName] = useState<string>('Stream Heart Rate Overlay');
+  const [newWidgetFontFamily, setNewWidgetFontFamily] = useState<string>('Inter, system-ui, sans-serif');
   const [newWidgetFontSize, setNewWidgetFontSize] = useState<number>(80);
   const [newWidgetAutoScale, setNewWidgetAutoScale] = useState<boolean>(true);
   const [newWidgetAlignment, setNewWidgetAlignment] = useState<WidgetAlignment>('top-left');
@@ -225,6 +242,10 @@ export const HeartRateView: React.FC = () => {
   const [newWidgetShowLabel, setNewWidgetShowLabel] = useState<boolean>(true);
   const [newWidgetShowBattery, setNewWidgetShowBattery] = useState<boolean>(false);
   const [newWidgetUseRangeColors, setNewWidgetUseRangeColors] = useState<boolean>(false);
+  const [newWidgetRangeColors, setNewWidgetRangeColors] = useState<WidgetRangeColor[]>(DEFAULT_RANGE_COLORS);
+  const [newWidgetImageThresholds, setNewWidgetImageThresholds] = useState<WidgetImageThreshold[]>([]);
+  const [newWidgetSoundAlertBpm, setNewWidgetSoundAlertBpm] = useState<string>('');
+  const [newWidgetSoundUrl, setNewWidgetSoundUrl] = useState<string>('');
   const [newWidgetCss, setNewWidgetCss] = useState<string>('');
   const [showCustomCss, setShowCustomCss] = useState<boolean>(false);
   const [widgetNotice, setWidgetNotice] = useState<string | null>(null);
@@ -251,18 +272,17 @@ export const HeartRateView: React.FC = () => {
     setPreviewAnimKey((k) => k + 1);
   };
 
-  const resolveAuthHeader = useCallback((): Record<string, string> => {
-    const token = apiToken.trim() || AuthService.getAccessToken();
-    return token ? { Authorization: `Bearer ${token}` } : {};
-  }, [apiToken]);
+  const tokenOverride = apiToken.trim() || undefined;
 
   const fetchStatistics = useCallback(
     async (range: '24h' | '7d' | '30d' = statsRange) => {
       try {
         const baseUrl = AuthService.getBackendUrl();
-        const res = await fetch(`${baseUrl}/statistics?time_range=${range}`, {
-          headers: resolveAuthHeader(),
-        });
+        const res = await AuthService.authenticatedFetch(
+          `${baseUrl}/statistics?time_range=${range}`,
+          {},
+          tokenOverride,
+        );
         if (res.ok) {
           const data = (await res.json()) as TelemetryStatistics;
           setServerStats(data);
@@ -271,15 +291,17 @@ export const HeartRateView: React.FC = () => {
         // Ignore background fetch failures when offline
       }
     },
-    [resolveAuthHeader, statsRange],
+    [tokenOverride, statsRange],
   );
 
   const fetchWidgets = useCallback(async () => {
     try {
       const baseUrl = AuthService.getBackendUrl();
-      const res = await fetch(`${baseUrl}/widgets`, {
-        headers: resolveAuthHeader(),
-      });
+      const res = await AuthService.authenticatedFetch(
+        `${baseUrl}/widgets`,
+        {},
+        tokenOverride,
+      );
       if (res.ok) {
         const data = await res.json();
         const list: TelemetryWidget[] = Array.isArray(data)
@@ -292,7 +314,7 @@ export const HeartRateView: React.FC = () => {
     } catch {
       // Ignore offline errors
     }
-  }, [resolveAuthHeader]);
+  }, [tokenOverride]);
 
   useEffect(() => {
     void fetchStatistics(statsRange);
@@ -314,12 +336,22 @@ export const HeartRateView: React.FC = () => {
   }, []);
 
   const ingestReadingToServer = useCallback(
-    async (bpmVal: number, batteryVal: number | null) => {
+    async (
+      bpmVal: number,
+      batteryVal: number | null,
+      rrIntervals?: number[],
+      hrvRmssd?: number | null,
+    ) => {
       try {
         const baseUrl = AuthService.getBackendUrl();
         const payload: {
           measured_at: number;
-          data: { heart_rate: number; battery_level?: { percent: number } };
+          data: {
+            heart_rate: number;
+            battery_level?: { percent: number };
+            rr_intervals_ms?: number[];
+            hrv_rmssd?: number;
+          };
         } = {
           measured_at: Date.now(),
           data: { heart_rate: bpmVal },
@@ -327,19 +359,29 @@ export const HeartRateView: React.FC = () => {
         if (batteryVal !== null) {
           payload.data.battery_level = { percent: batteryVal };
         }
-        await fetch(`${baseUrl}/data`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            ...resolveAuthHeader(),
+        if (rrIntervals && rrIntervals.length > 0) {
+          payload.data.rr_intervals_ms = rrIntervals.slice(0, 120);
+        }
+        if (typeof hrvRmssd === 'number' && hrvRmssd >= 1 && hrvRmssd <= 300) {
+          payload.data.hrv_rmssd = hrvRmssd;
+        }
+        const res = await AuthService.authenticatedFetch(
+          `${baseUrl}/data`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
           },
-          body: JSON.stringify(payload),
-        });
+          tokenOverride,
+        );
+        if (res.ok) {
+          window.dispatchEvent(new Event('pawsitive:telemetry-updated'));
+        }
       } catch {
         // Non-fatal if server unreachable during local BLE preview
       }
     },
-    [resolveAuthHeader],
+    [tokenOverride],
   );
 
   const connectBleMonitor = async () => {
@@ -406,18 +448,29 @@ export const HeartRateView: React.FC = () => {
       }
 
       await hrChar.startNotifications();
+      let sessionRrWindow: number[] = [];
       hrChar.addEventListener('characteristicvaluechanged', (ev) => {
         const dv = ev.target.value;
         if (!dv) return;
         const bytes = new Uint8Array(dv.buffer, dv.byteOffset, dv.byteLength);
-        const bpmVal = parseBleHeartRateMeasurement(bytes);
+        const { bpm: bpmVal, rrIntervalsMs } = parseBleHeartRateMeasurementFull(bytes);
+        if (rrIntervalsMs.length > 0) {
+          sessionRrWindow = [...sessionRrWindow, ...rrIntervalsMs].slice(-120);
+          setRrBufferMs(sessionRrWindow);
+        }
+        const sessionHrv = computeHrvMetrics(sessionRrWindow);
         if (bpmVal >= 25 && bpmVal <= 255) {
           const now = Date.now();
           setSamples((prev) => [
             ...prev.slice(-59),
             { measured_at: now, data: { heart_rate: bpmVal } },
           ]);
-          void ingestReadingToServer(bpmVal, latestBleBattery);
+          void ingestReadingToServer(
+            bpmVal,
+            latestBleBattery,
+            rrIntervalsMs.length > 0 ? rrIntervalsMs : undefined,
+            sessionHrv?.rmssd ?? null,
+          );
         }
       });
 
@@ -505,6 +558,13 @@ export const HeartRateView: React.FC = () => {
             if (typeof maybeBat === 'number') {
               setBatteryPercent(maybeBat);
             }
+            const maybeHrv =
+              payload?.heartRate?.hrv_rmssd ??
+              payload?.data?.hrv_rmssd ??
+              payload?.hrv_rmssd;
+            if (typeof maybeHrv === 'number' && maybeHrv > 0) {
+              setLiveServerHrvRmssd(Number(maybeHrv.toFixed(1)));
+            }
           }
 
           if (typeof hr === 'number' && hr > 0) {
@@ -546,14 +606,15 @@ export const HeartRateView: React.FC = () => {
     try {
       const baseUrl = AuthService.getBackendUrl();
       const nextPaused = !ingestionPaused;
-      const res = await fetch(`${baseUrl}/data/ingestion_pause`, {
-        method: nextPaused ? 'POST' : 'DELETE',
-        headers: {
-          ...resolveAuthHeader(),
-          ...(nextPaused ? { 'Content-Type': 'application/json' } : {}),
+      const res = await AuthService.authenticatedFetch(
+        `${baseUrl}/data/ingestion_pause`,
+        {
+          method: nextPaused ? 'POST' : 'DELETE',
+          headers: nextPaused ? { 'Content-Type': 'application/json' } : undefined,
+          ...(nextPaused ? { body: JSON.stringify({ duration_seconds: 3600 }) } : {}),
         },
-        ...(nextPaused ? { body: JSON.stringify({ duration_seconds: 3600 }) } : {}),
-      });
+        tokenOverride,
+      );
       if (res.ok) {
         setIngestionPaused(nextPaused);
         setStatusMessage(
@@ -571,77 +632,215 @@ export const HeartRateView: React.FC = () => {
     }
   };
 
-  const handleCreateWidget = async () => {
+  const resetOverlayForm = () => {
+    setEditingWidgetId(null);
+    setNewWidgetName('Stream Heart Rate Overlay');
+    setNewWidgetFontFamily('Inter, system-ui, sans-serif');
+    setNewWidgetFontSize(80);
+    setNewWidgetAutoScale(true);
+    setNewWidgetAlignment('top-left');
+    setNewWidgetTextColor('#FFFFFF');
+    setNewWidgetShowIcon(true);
+    setNewWidgetIconType('heart');
+    setNewWidgetCustomEmoji('❤️');
+    setNewWidgetBeatAnimation('smooth');
+    setNewWidgetNumberAnimation('pop');
+    setNewWidgetShowLabel(true);
+    setNewWidgetShowBattery(false);
+    setNewWidgetUseRangeColors(false);
+    setNewWidgetRangeColors(DEFAULT_RANGE_COLORS);
+    setNewWidgetImageThresholds([]);
+    setNewWidgetSoundAlertBpm('');
+    setNewWidgetSoundUrl('');
+    setNewWidgetCss('');
+  };
+
+  const handleStartEditWidget = (w: TelemetryWidget) => {
+    const cfg = w.configuration || ({} as WidgetConfiguration);
+    setEditingWidgetId(w.id);
+    setNewWidgetName(w.name || 'Stream Heart Rate Overlay');
+    setNewWidgetFontFamily(cfg.font_family || 'Inter, system-ui, sans-serif');
+    setNewWidgetFontSize(typeof cfg.font_size === 'number' && cfg.font_size > 0 ? cfg.font_size : 80);
+    setNewWidgetAutoScale(cfg.auto_scale !== false);
+    setNewWidgetAlignment((cfg.alignment as WidgetAlignment) || 'top-left');
+    setNewWidgetTextColor(cfg.text_color || '#FFFFFF');
+    setNewWidgetShowIcon(cfg.show_heart_animation !== false);
+    setNewWidgetIconType(cfg.icon_type || 'heart');
+    setNewWidgetCustomEmoji(cfg.custom_emoji || '❤️');
+    setNewWidgetBeatAnimation(cfg.beat_animation || 'smooth');
+    setNewWidgetNumberAnimation(cfg.number_animation || 'pop');
+    setNewWidgetShowLabel(cfg.show_bpm_label !== false);
+    setNewWidgetShowBattery(cfg.show_battery_level === true);
+    setNewWidgetUseRangeColors(cfg.use_range_colors === true);
+    setNewWidgetRangeColors(
+      Array.isArray(cfg.range_colors) && cfg.range_colors.length > 0
+        ? cfg.range_colors
+        : DEFAULT_RANGE_COLORS,
+    );
+    setNewWidgetImageThresholds(
+      Array.isArray(cfg.image_thresholds)
+        ? cfg.image_thresholds
+            .map((t) => {
+              const rec = t as Record<string, unknown>;
+              return {
+                min_bpm: Number(rec.min_bpm) || 120,
+                max_bpm:
+                  rec.max_bpm !== undefined && rec.max_bpm !== null && rec.max_bpm !== ''
+                    ? Number(rec.max_bpm)
+                    : null,
+                image_url: typeof rec.image_url === 'string' ? rec.image_url : '',
+              };
+            })
+            .filter((t) => t.image_url.length > 0)
+        : [],
+    );
+    setNewWidgetSoundAlertBpm(
+      typeof cfg.sound_alert_bpm === 'number' && cfg.sound_alert_bpm > 0
+        ? String(cfg.sound_alert_bpm)
+        : '',
+    );
+    setNewWidgetSoundUrl(cfg.sound_url || '');
+    setNewWidgetCss(cfg.custom_css || '');
+    if (cfg.custom_css) setShowCustomCss(true);
+    setWidgetNotice(`Editing "${w.name}" — saving preserves its existing OBS Browser Source URL.`);
+  };
+
+  const handleSaveWidget = async () => {
     if (!newWidgetName.trim()) return;
     try {
       const baseUrl = AuthService.getBackendUrl();
-      const res = await fetch(`${baseUrl}/widgets`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...resolveAuthHeader(),
+      const parsedSoundBpm = parseInt(newWidgetSoundAlertBpm.trim(), 10);
+      const validImageThresholds = newWidgetImageThresholds
+        .filter((t) => t.image_url.trim().length > 0 && Number.isFinite(t.min_bpm))
+        .map((t) => ({
+          min_bpm: t.min_bpm,
+          ...(t.max_bpm != null && Number.isFinite(t.max_bpm) ? { max_bpm: t.max_bpm } : {}),
+          image_url: t.image_url.trim(),
+        }));
+
+      const configurationPayload: WidgetConfiguration = {
+        text_color: newWidgetTextColor || '#FFFFFF',
+        font_family: newWidgetFontFamily || 'Inter, system-ui, sans-serif',
+        font_size: newWidgetFontSize,
+        auto_scale: newWidgetAutoScale,
+        alignment: newWidgetAlignment,
+        show_heart_animation: newWidgetShowIcon,
+        show_bpm_label: newWidgetShowLabel,
+        show_battery_level: newWidgetShowBattery,
+        use_range_colors: newWidgetUseRangeColors,
+        icon_type: newWidgetIconType,
+        custom_emoji: newWidgetIconType === 'custom_emoji' ? newWidgetCustomEmoji.trim() : null,
+        beat_animation: newWidgetBeatAnimation,
+        number_animation: newWidgetNumberAnimation,
+        background_color: 'transparent',
+        range_colors: newWidgetRangeColors,
+        image_thresholds: validImageThresholds,
+        sound_alert_bpm:
+          !Number.isNaN(parsedSoundBpm) && parsedSoundBpm > 0 ? parsedSoundBpm : null,
+        sound_url: newWidgetSoundUrl.trim() || null,
+        custom_css: newWidgetCss.trim() || null,
+      };
+
+      const isEditing = Boolean(editingWidgetId);
+      const endpoint = isEditing
+        ? `${baseUrl}/widgets/${encodeURIComponent(editingWidgetId!)}`
+        : `${baseUrl}/widgets`;
+      const method = isEditing ? 'PUT' : 'POST';
+
+      const res = await AuthService.authenticatedFetch(
+        endpoint,
+        {
+          method,
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(
+            isEditing
+              ? { name: newWidgetName.trim(), configuration: configurationPayload }
+              : { name: newWidgetName.trim(), type: 'heart_rate', configuration: configurationPayload },
+          ),
         },
-        body: JSON.stringify({
-          name: newWidgetName.trim(),
-          type: 'heart_rate',
-          configuration: {
-            text_color: newWidgetTextColor || '#FFFFFF',
-            font_family: 'Inter, system-ui, sans-serif',
-            font_size: newWidgetFontSize,
-            auto_scale: newWidgetAutoScale,
-            alignment: newWidgetAlignment,
-            show_heart_animation: newWidgetShowIcon,
-            show_bpm_label: newWidgetShowLabel,
-            show_battery_level: newWidgetShowBattery,
-            use_range_colors: newWidgetUseRangeColors,
-            icon_type: newWidgetIconType,
-            custom_emoji: newWidgetIconType === 'custom_emoji' ? newWidgetCustomEmoji.trim() : null,
-            beat_animation: newWidgetBeatAnimation,
-            number_animation: newWidgetNumberAnimation,
-            background_color: 'transparent',
-            range_colors: [
-              { min_bpm: 30, max_bpm: 99, color: '#66BB6A' },
-              { min_bpm: 100, max_bpm: 139, color: '#FFA726' },
-              { min_bpm: 140, max_bpm: 240, color: '#EF5350' },
-            ],
-            image_thresholds: [],
-            sound_alert_bpm: null,
-            sound_url: null,
-            custom_css: newWidgetCss.trim() || null,
-          },
-        }),
-      });
+        tokenOverride,
+      );
       if (res.ok) {
-        const resData = (await res.json()) as { widget?: TelemetryWidget; id?: string; name?: string };
-        const created: TelemetryWidget | undefined =
+        const resData = (await res.json()) as {
+          widget?: TelemetryWidget;
+          id?: string;
+          name?: string;
+          share_token?: string | null;
+        };
+        const saved: TelemetryWidget | undefined =
           resData?.widget ?? (resData?.id ? (resData as unknown as TelemetryWidget) : undefined);
-        const widgetId = created?.id;
-        const widgetName = created?.name || newWidgetName.trim();
+        const widgetId = saved?.id ?? editingWidgetId ?? undefined;
+        const widgetName = saved?.name || newWidgetName.trim();
         if (widgetId) {
-          const overlayUrl = `${window.location.origin}/widget/view/${widgetId}`;
+          const overlayUrl = buildWidgetOverlayUrl(
+            window.location.origin,
+            widgetId,
+            saved?.share_token,
+          );
           setCreatedOverlay({ id: widgetId, name: widgetName, url: overlayUrl });
-          setWidgetNotice(`Overlay "${widgetName}" created.`);
+          setWidgetNotice(
+            isEditing
+              ? `Overlay "${widgetName}" updated (OBS URL preserved).`
+              : `Overlay "${widgetName}" created.`,
+          );
         } else {
-          setWidgetNotice('Overlay created.');
+          setWidgetNotice(isEditing ? 'Overlay updated.' : 'Overlay created.');
+        }
+        if (isEditing) {
+          setEditingWidgetId(null);
         }
         await fetchWidgets();
       } else {
-        setWidgetNotice(`Failed to create overlay (HTTP ${res.status}).`);
+        setWidgetNotice(
+          `Failed to ${isEditing ? 'update' : 'create'} overlay (HTTP ${res.status}).`,
+        );
       }
     } catch (err) {
-      setWidgetNotice(err instanceof Error ? err.message : 'Failed to create widget.');
+      setWidgetNotice(err instanceof Error ? err.message : 'Failed to save widget.');
+    }
+  };
+
+  const handleRotateShareToken = async (w: TelemetryWidget) => {
+    setRotatingWidgetId(w.id);
+    try {
+      const baseUrl = AuthService.getBackendUrl();
+      const res = await AuthService.authenticatedFetch(
+        `${baseUrl}/widgets/${encodeURIComponent(w.id)}/rotate-token`,
+        { method: 'POST' },
+        tokenOverride,
+      );
+      if (res.ok) {
+        const resData = (await res.json()) as { widget?: TelemetryWidget };
+        const updated = resData?.widget;
+        const nextUrl = buildWidgetOverlayUrl(
+          window.location.origin,
+          w.id,
+          updated?.share_token,
+        );
+        setCreatedOverlay({ id: w.id, name: updated?.name || w.name, url: nextUrl });
+        setWidgetNotice(`Rotated share token for "${w.name}". Update your OBS Browser Source URL.`);
+        await fetchWidgets();
+      } else {
+        setWidgetNotice(`Failed to rotate share token (HTTP ${res.status}).`);
+      }
+    } catch (err) {
+      setWidgetNotice(err instanceof Error ? err.message : 'Failed to rotate share token.');
+    } finally {
+      setRotatingWidgetId(null);
     }
   };
 
   const handleDeleteWidget = async (id: string) => {
     try {
       const baseUrl = AuthService.getBackendUrl();
-      const res = await fetch(`${baseUrl}/widgets/${encodeURIComponent(id)}`, {
-        method: 'DELETE',
-        headers: resolveAuthHeader(),
-      });
+      const res = await AuthService.authenticatedFetch(
+        `${baseUrl}/widgets/${encodeURIComponent(id)}`,
+        { method: 'DELETE' },
+        tokenOverride,
+      );
       if (res.ok || res.status === 204) {
         if (createdOverlay?.id === id) setCreatedOverlay(null);
+        if (editingWidgetId === id) resetOverlayForm();
         await fetchWidgets();
       }
     } catch {
@@ -649,8 +848,13 @@ export const HeartRateView: React.FC = () => {
     }
   };
 
-  const handleCopyWidgetUrl = async (id: string) => {
-    const url = `${window.location.origin}/widget/view/${id}`;
+  const handleCopyWidgetUrl = async (target: TelemetryWidget | string) => {
+    const url =
+      typeof target === 'string'
+        ? target.startsWith('http://') || target.startsWith('https://')
+          ? target
+          : buildWidgetOverlayUrl(window.location.origin, target)
+        : buildWidgetOverlayUrl(window.location.origin, target.id, target.share_token);
     try {
       await navigator.clipboard.writeText(url);
       setWidgetNotice(`Copied OBS Browser Source URL: ${url}`);
@@ -686,6 +890,17 @@ export const HeartRateView: React.FC = () => {
 
   const zone = getZoneInfo(currentBpm);
   const isLive = connected || bleConnected;
+  const hrvSummary = useMemo(() => computeHrvMetrics(rrBufferMs), [rrBufferMs]);
+  const displayRmssd = hrvSummary?.rmssd ?? liveServerHrvRmssd;
+  const displayRecovery =
+    hrvSummary?.recoveryStatus ??
+    (liveServerHrvRmssd !== null
+      ? liveServerHrvRmssd >= 60
+        ? 'Optimal'
+        : liveServerHrvRmssd >= 35
+          ? 'Balanced'
+          : 'Strained'
+      : null);
 
   // Build SVG waveform points
   const chartWidth = 600;
@@ -705,7 +920,7 @@ export const HeartRateView: React.FC = () => {
   // Compute live preview configuration
   const livePreviewCfg: WidgetConfiguration = {
     text_color: newWidgetTextColor || '#FFFFFF',
-    font_family: 'Inter, system-ui, sans-serif',
+    font_family: newWidgetFontFamily || 'Inter, system-ui, sans-serif',
     font_size: newWidgetFontSize,
     auto_scale: newWidgetAutoScale,
     alignment: newWidgetAlignment,
@@ -718,19 +933,20 @@ export const HeartRateView: React.FC = () => {
     beat_animation: newWidgetBeatAnimation,
     number_animation: newWidgetNumberAnimation,
     background_color: 'transparent',
-    range_colors: [
-      { min_bpm: 30, max_bpm: 99, color: '#66BB6A' },
-      { min_bpm: 100, max_bpm: 139, color: '#FFA726' },
-      { min_bpm: 140, max_bpm: 240, color: '#EF5350' },
-    ],
-    image_thresholds: [],
-    sound_alert_bpm: null,
-    sound_url: null,
+    range_colors: newWidgetRangeColors,
+    image_thresholds: newWidgetImageThresholds,
+    sound_alert_bpm: parseInt(newWidgetSoundAlertBpm, 10) || null,
+    sound_url: newWidgetSoundUrl.trim() || null,
     custom_css: newWidgetCss.trim() || null,
   };
   const previewActiveColor = resolveWidgetColor(previewBpm, livePreviewCfg);
   const previewBeatCss = resolveBeatAnimation(newWidgetBeatAnimation, false, previewBpm);
   const previewNumAnimCss = resolveNumberAnimation(newWidgetNumberAnimation);
+  const safePreviewStyles = parseSafeOverlayStyles(newWidgetCss);
+  const previewThresholdImage = resolveActiveImageThreshold(
+    previewBpm,
+    newWidgetImageThresholds,
+  );
 
   return (
     <div className="telemetry-shell">
@@ -796,6 +1012,37 @@ export const HeartRateView: React.FC = () => {
                     battery_full
                   </span>
                   {batteryPercent}%
+                </span>
+              )}
+              {displayRmssd !== null && (
+                <span
+                  className="m3-status-pill"
+                  title={
+                    hrvSummary
+                      ? `RMSSD ${hrvSummary.rmssd} ms · SDNN ${hrvSummary.sdnn} ms (${hrvSummary.sampleCount} RR intervals)`
+                      : `HRV RMSSD ${displayRmssd} ms`
+                  }
+                  style={{
+                    background:
+                      displayRecovery === 'Optimal'
+                        ? 'rgba(102, 187, 106, 0.16)'
+                        : displayRecovery === 'Balanced'
+                          ? 'rgba(255, 167, 38, 0.16)'
+                          : 'rgba(239, 83, 80, 0.16)',
+                    color:
+                      displayRecovery === 'Optimal'
+                        ? '#66BB6A'
+                        : displayRecovery === 'Balanced'
+                          ? '#FFA726'
+                          : '#EF5350',
+                  }}
+                >
+                  <span className="material-symbols-rounded" style={{ fontSize: 14 }}>
+                    monitor_heart
+                  </span>
+                  HRV {displayRmssd} ms
+                  {hrvSummary ? ` · SDNN ${hrvSummary.sdnn} ms` : ''}
+                  {displayRecovery ? ` · ${displayRecovery}` : ''}
                 </span>
               )}
             </div>
@@ -1282,7 +1529,7 @@ export const HeartRateView: React.FC = () => {
                 <button
                   type="button"
                   className="m3-btn-filled"
-                  onClick={() => void handleCopyWidgetUrl(createdOverlay.id)}
+                  onClick={() => void handleCopyWidgetUrl(createdOverlay.url)}
                 >
                   <span className="material-symbols-rounded" style={{ fontSize: 16 }}>content_copy</span>
                   Copy OBS URL
@@ -1333,7 +1580,6 @@ export const HeartRateView: React.FC = () => {
                   overflow: 'hidden',
                 }}
               >
-                {newWidgetCss.trim() && <style>{newWidgetCss}</style>}
                 <div
                   className="telemetry-widget-overlay"
                   style={{
@@ -1342,9 +1588,10 @@ export const HeartRateView: React.FC = () => {
                     gap: '0.25em',
                     padding: '0.2em 0.35em',
                     fontSize: `${Math.min(newWidgetFontSize, 110)}px`,
-                    fontFamily: 'Inter, system-ui, sans-serif',
+                    fontFamily: newWidgetFontFamily || 'Inter, system-ui, sans-serif',
                     color: previewActiveColor,
                     userSelect: 'none',
+                    ...safePreviewStyles,
                   }}
                 >
                   {newWidgetShowIcon && (
@@ -1356,7 +1603,15 @@ export const HeartRateView: React.FC = () => {
                         filter: 'drop-shadow(0 2px 8px rgba(0,0,0,0.45))',
                       }}
                     >
-                      {renderWidgetIcon(livePreviewCfg, previewActiveColor, '0.95em')}
+                      {previewThresholdImage ? (
+                        <img
+                          src={previewThresholdImage}
+                          alt="Threshold preview"
+                          style={{ width: '0.95em', height: '0.95em', objectFit: 'contain', display: 'block' }}
+                        />
+                      ) : (
+                        renderWidgetIcon(livePreviewCfg, previewActiveColor, '0.95em')
+                      )}
                     </span>
                   )}
                   <div style={{ display: 'flex', alignItems: 'baseline', gap: '0.15em' }}>
@@ -1365,10 +1620,11 @@ export const HeartRateView: React.FC = () => {
                       className="telemetry-widget-bpm"
                       style={{
                         fontSize: '1em',
-                        fontWeight: 800,
+                        fontWeight: safePreviewStyles.fontWeight ?? 800,
                         lineHeight: 1,
                         display: 'inline-block',
-                        textShadow: '0 2px 10px rgba(0,0,0,0.55)',
+                        textShadow: safePreviewStyles.textShadow ?? '0 2px 10px rgba(0,0,0,0.55)',
+                        letterSpacing: safePreviewStyles.letterSpacing,
                         animation: previewNumAnimCss,
                       }}
                     >
@@ -1638,6 +1894,207 @@ export const HeartRateView: React.FC = () => {
                     <option value="none">Instant</option>
                   </select>
                 </div>
+
+                <div>
+                  <label className="m3-field-label">Font Family</label>
+                  <select
+                    aria-label="Overlay font family"
+                    value={newWidgetFontFamily}
+                    onChange={(e) => setNewWidgetFontFamily(e.target.value)}
+                    className="m3-select"
+                  >
+                    {OVERLAY_FONT_FAMILIES.map((f) => (
+                      <option key={f.value} value={f.value}>
+                        {f.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              {/* Custom BPM Zone Colors Editor */}
+              {newWidgetUseRangeColors && (
+                <div className="m3-surface-inset" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <span className="m3-field-label" style={{ marginBottom: 0 }}>
+                      Custom BPM Zone Colors
+                    </span>
+                    <button
+                      type="button"
+                      className="m3-btn-outlined"
+                      style={{ padding: '3px 8px', fontSize: 11.5 }}
+                      onClick={() =>
+                        setNewWidgetRangeColors((prev) => [
+                          ...prev,
+                          { min_bpm: 160, max_bpm: 220, color: '#E040FB' },
+                        ])
+                      }
+                    >
+                      + Add Zone
+                    </button>
+                  </div>
+                  {newWidgetRangeColors.map((rc, idx) => (
+                    <div key={idx} style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+                      <input
+                        type="number"
+                        aria-label={`Zone ${idx + 1} min BPM`}
+                        value={rc.min_bpm}
+                        onChange={(e) =>
+                          setNewWidgetRangeColors((prev) =>
+                            prev.map((item, i) =>
+                              i === idx ? { ...item, min_bpm: parseInt(e.target.value, 10) || 0 } : item,
+                            ),
+                          )
+                        }
+                        className="m3-input"
+                        style={{ width: 72, padding: '4px 8px', fontSize: 12 }}
+                      />
+                      <span style={{ fontSize: 12 }}>–</span>
+                      <input
+                        type="number"
+                        aria-label={`Zone ${idx + 1} max BPM`}
+                        value={rc.max_bpm}
+                        onChange={(e) =>
+                          setNewWidgetRangeColors((prev) =>
+                            prev.map((item, i) =>
+                              i === idx ? { ...item, max_bpm: parseInt(e.target.value, 10) || 0 } : item,
+                            ),
+                          )
+                        }
+                        className="m3-input"
+                        style={{ width: 72, padding: '4px 8px', fontSize: 12 }}
+                      />
+                      <span style={{ fontSize: 11.5, color: 'var(--md-sys-color-outline)' }}>BPM</span>
+                      <input
+                        type="color"
+                        aria-label={`Zone ${idx + 1} color`}
+                        value={rc.color}
+                        onChange={(e) =>
+                          setNewWidgetRangeColors((prev) =>
+                            prev.map((item, i) => (i === idx ? { ...item, color: e.target.value } : item)),
+                          )
+                        }
+                        style={{ width: 28, height: 28, border: 'none', background: 'transparent', cursor: 'pointer' }}
+                      />
+                      {newWidgetRangeColors.length > 1 && (
+                        <button
+                          type="button"
+                          className="m3-icon-btn"
+                          aria-label={`Remove zone ${idx + 1}`}
+                          onClick={() =>
+                            setNewWidgetRangeColors((prev) => prev.filter((_, i) => i !== idx))
+                          }
+                          style={{ width: 28, height: 28, color: 'var(--md-sys-color-error)' }}
+                        >
+                          <span className="material-symbols-rounded" style={{ fontSize: 16 }}>close</span>
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {/* Image Thresholds & Sound Alerts */}
+              <div className="two-col-grid">
+                <div className="m3-surface-inset" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <span className="m3-field-label" style={{ marginBottom: 0 }}>
+                      BPM Image Thresholds
+                    </span>
+                    <button
+                      type="button"
+                      className="m3-btn-outlined"
+                      style={{ padding: '3px 8px', fontSize: 11.5 }}
+                      onClick={() =>
+                        setNewWidgetImageThresholds((prev) => [
+                          ...prev,
+                          { min_bpm: 130, image_url: '' },
+                        ])
+                      }
+                    >
+                      + Add Image
+                    </button>
+                  </div>
+                  {newWidgetImageThresholds.length === 0 ? (
+                    <span style={{ fontSize: 11.5, color: 'var(--md-sys-color-outline)' }}>
+                      Swap the heart icon with a custom image above a BPM threshold.
+                    </span>
+                  ) : (
+                    newWidgetImageThresholds.map((th, idx) => (
+                      <div key={idx} style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                        <input
+                          type="number"
+                          aria-label={`Threshold ${idx + 1} min BPM`}
+                          value={th.min_bpm}
+                          onChange={(e) =>
+                            setNewWidgetImageThresholds((prev) =>
+                              prev.map((item, i) =>
+                                i === idx ? { ...item, min_bpm: parseInt(e.target.value, 10) || 0 } : item,
+                              ),
+                            )
+                          }
+                          className="m3-input"
+                          style={{ width: 70, padding: '4px 8px', fontSize: 12 }}
+                          placeholder="BPM"
+                        />
+                        <input
+                          type="url"
+                          aria-label={`Threshold ${idx + 1} image URL`}
+                          value={th.image_url}
+                          onChange={(e) =>
+                            setNewWidgetImageThresholds((prev) =>
+                              prev.map((item, i) =>
+                                i === idx ? { ...item, image_url: e.target.value } : item,
+                              ),
+                            )
+                          }
+                          className="m3-input"
+                          style={{ flex: 1, padding: '4px 8px', fontSize: 12 }}
+                          placeholder="https://.../alert.png"
+                        />
+                        <button
+                          type="button"
+                          className="m3-icon-btn"
+                          aria-label={`Remove image threshold ${idx + 1}`}
+                          onClick={() =>
+                            setNewWidgetImageThresholds((prev) => prev.filter((_, i) => i !== idx))
+                          }
+                          style={{ width: 28, height: 28, color: 'var(--md-sys-color-error)' }}
+                        >
+                          <span className="material-symbols-rounded" style={{ fontSize: 16 }}>close</span>
+                        </button>
+                      </div>
+                    ))
+                  )}
+                </div>
+
+                <div className="m3-surface-inset" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  <span className="m3-field-label" style={{ marginBottom: 0 }}>
+                    Sound Alert (Optional)
+                  </span>
+                  <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                    <input
+                      type="number"
+                      min={40}
+                      max={250}
+                      aria-label="Sound alert BPM threshold"
+                      value={newWidgetSoundAlertBpm}
+                      onChange={(e) => setNewWidgetSoundAlertBpm(e.target.value)}
+                      placeholder="Alert BPM (e.g. 150)"
+                      className="m3-input"
+                      style={{ width: 150, padding: '5px 8px', fontSize: 12 }}
+                    />
+                    <input
+                      type="url"
+                      aria-label="Sound alert audio URL"
+                      value={newWidgetSoundUrl}
+                      onChange={(e) => setNewWidgetSoundUrl(e.target.value)}
+                      placeholder="Audio URL (or built-in chime)"
+                      className="m3-input"
+                      style={{ flex: 1, padding: '5px 8px', fontSize: 12 }}
+                    />
+                  </div>
+                </div>
               </div>
 
               {/* Display Options */}
@@ -1707,15 +2164,28 @@ export const HeartRateView: React.FC = () => {
                     {showCustomCss ? 'Hide Custom CSS' : 'Custom CSS'}
                   </button>
 
-                  <button
-                    type="button"
-                    className="m3-btn-filled"
-                    onClick={() => void handleCreateWidget()}
-                    disabled={!newWidgetName.trim()}
-                  >
-                    <span className="material-symbols-rounded" style={{ fontSize: 18 }}>add_to_queue</span>
-                    Create Overlay
-                  </button>
+                  <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                    {editingWidgetId && (
+                      <button
+                        type="button"
+                        className="m3-btn-outlined"
+                        onClick={resetOverlayForm}
+                      >
+                        Cancel Edit
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="m3-btn-filled"
+                      onClick={() => void handleSaveWidget()}
+                      disabled={!newWidgetName.trim()}
+                    >
+                      <span className="material-symbols-rounded" style={{ fontSize: 18 }}>
+                        {editingWidgetId ? 'save' : 'add_to_queue'}
+                      </span>
+                      {editingWidgetId ? 'Save Changes' : 'Create Overlay'}
+                    </button>
+                  </div>
                 </div>
 
                 {showCustomCss && (
@@ -1761,7 +2231,11 @@ export const HeartRateView: React.FC = () => {
             ) : (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                 {widgets.map((w) => {
-                  const overlayUrl = `${window.location.origin}/widget/view/${w.id}`;
+                  const overlayUrl = buildWidgetOverlayUrl(
+                    window.location.origin,
+                    w.id,
+                    w.share_token,
+                  );
                   const wIcon = renderWidgetIcon(
                     w.configuration || {},
                     w.configuration?.text_color || '#FFFFFF',
@@ -1778,12 +2252,32 @@ export const HeartRateView: React.FC = () => {
                         justifyContent: 'space-between',
                         gap: 10,
                         padding: '10px 14px',
+                        border:
+                          editingWidgetId === w.id
+                            ? '1px solid var(--md-sys-color-primary)'
+                            : undefined,
                       }}
                     >
                       <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
                         <div style={{ fontSize: 20, flexShrink: 0 }}>{wIcon}</div>
                         <div style={{ minWidth: 0 }}>
-                          <div style={{ fontWeight: 700, fontSize: 14 }}>{w.name}</div>
+                          <div style={{ fontWeight: 700, fontSize: 14 }}>
+                            {w.name}
+                            {w.share_token && (
+                              <span
+                                style={{
+                                  marginLeft: 8,
+                                  fontSize: 10.5,
+                                  padding: '1px 6px',
+                                  borderRadius: 6,
+                                  background: 'rgba(20, 184, 166, 0.14)',
+                                  color: 'var(--md-sys-color-primary)',
+                                }}
+                              >
+                                Token Protected
+                              </span>
+                            )}
+                          </div>
                           <div
                             style={{
                               fontSize: 11.5,
@@ -1798,11 +2292,35 @@ export const HeartRateView: React.FC = () => {
                           </div>
                         </div>
                       </div>
-                      <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                      <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                        <button
+                          type="button"
+                          className="m3-btn-outlined"
+                          onClick={() => handleStartEditWidget(w)}
+                          style={{ padding: '6px 10px', fontSize: 12 }}
+                        >
+                          <span className="material-symbols-rounded" style={{ fontSize: 16 }}>
+                            edit
+                          </span>
+                          Edit
+                        </button>
+                        <button
+                          type="button"
+                          className="m3-btn-outlined"
+                          disabled={rotatingWidgetId === w.id}
+                          onClick={() => void handleRotateShareToken(w)}
+                          style={{ padding: '6px 10px', fontSize: 12 }}
+                          title="Rotate revocable share token"
+                        >
+                          <span className="material-symbols-rounded" style={{ fontSize: 16 }}>
+                            key
+                          </span>
+                          {rotatingWidgetId === w.id ? 'Rotating...' : 'Rotate Token'}
+                        </button>
                         <button
                           type="button"
                           className="m3-btn-tonal"
-                          onClick={() => void handleCopyWidgetUrl(w.id)}
+                          onClick={() => void handleCopyWidgetUrl(w)}
                           style={{ padding: '6px 12px', fontSize: 12 }}
                         >
                           <span className="material-symbols-rounded" style={{ fontSize: 16 }}>
@@ -1825,6 +2343,7 @@ export const HeartRateView: React.FC = () => {
                           onClick={() => void handleDeleteWidget(w.id)}
                           style={{ color: 'var(--md-sys-color-error)' }}
                           title="Delete Overlay"
+                          aria-label={`Delete overlay ${w.name}`}
                         >
                           <span className="material-symbols-rounded" style={{ fontSize: 18 }}>
                             delete

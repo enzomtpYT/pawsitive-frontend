@@ -38,7 +38,7 @@ interface PawsitiveDB extends DBSchema {
 }
 
 const DB_NAME = 'pawsitive_web_db';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 
 let dbPromise: Promise<IDBPDatabase<PawsitiveDB>> | null = null;
 let _isDirty: boolean | null = null;
@@ -46,10 +46,16 @@ let _isDirty: boolean | null = null;
 function getDB(): Promise<IDBPDatabase<PawsitiveDB>> {
   if (!dbPromise) {
     dbPromise = openDB<PawsitiveDB>(DB_NAME, DB_VERSION, {
-      upgrade(db) {
+      upgrade(db, _oldVersion, _newVersion, tx) {
         if (!db.objectStoreNames.contains('entries')) {
           const entryStore = db.createObjectStore('entries', { keyPath: 'date' });
           entryStore.createIndex('by-date', 'date');
+          entryStore.createIndex('by-synced', 'is_synced');
+        } else {
+          const entryStore = tx.objectStore('entries');
+          if (!entryStore.indexNames.contains('by-synced')) {
+            entryStore.createIndex('by-synced', 'is_synced');
+          }
         }
         if (!db.objectStoreNames.contains('categories')) {
           db.createObjectStore('categories', { keyPath: 'id' });
@@ -132,6 +138,26 @@ export const LocalDatabase = {
     _isDirty = true;
   },
 
+  async importEntry(incoming: DayEntry): Promise<void> {
+    const db = await getDB();
+    const local = await db.get('entries', incoming.date);
+    if (!local || incoming.updated_at >= local.updated_at) {
+      await db.put('entries', {
+        ...incoming,
+        scores:
+          Array.isArray(incoming.scores) && incoming.scores.length > 0
+            ? incoming.scores
+            : [incoming.score],
+        tags: Array.isArray(incoming.tags) ? incoming.tags : [],
+        emotions: Array.isArray(incoming.emotions) ? incoming.emotions : [],
+        images: Array.isArray(incoming.images) ? incoming.images : [],
+        habits: incoming.habits && typeof incoming.habits === 'object' ? incoming.habits : {},
+        is_synced: false,
+      });
+      _isDirty = true;
+    }
+  },
+
   async upsertSyncedEntry(incoming: DayEntry, force = false): Promise<boolean> {
     const db = await getDB();
     const local = await db.get('entries', incoming.date);
@@ -174,6 +200,7 @@ export const LocalDatabase = {
     const all = await db.getAll('categories');
     const existing = all.find(
       (c) =>
+        c.id !== cat.id &&
         !c.is_deleted &&
         (c.name || '').trim().toLowerCase() === (cat.name || '').trim().toLowerCase() &&
         (c.type === cat.type || (!c.type && !cat.type)),
@@ -593,8 +620,15 @@ export const LocalDatabase = {
   async saveReminder(rem: Reminder): Promise<Reminder> {
     const db = await getDB();
     const now = Date.now();
+    const validDays = Array.from(
+      new Set(
+        (rem.days || []).filter((d) => Number.isInteger(d) && d >= 1 && d <= 7),
+      ),
+    ).sort((a, b) => a - b);
     const updated: Reminder = {
       ...rem,
+      days: validDays.length > 0 ? validDays : [1, 2, 3, 4, 5, 6, 7],
+      skip_if_logged: Boolean(rem.skip_if_logged),
       created_at: rem.created_at || now,
       updated_at: now,
       is_synced: false,
@@ -620,7 +654,17 @@ export const LocalDatabase = {
     const db = await getDB();
     const local = await db.get('reminders', incoming.id);
     if (!local || incoming.updated_at >= local.updated_at) {
-      await db.put('reminders', { ...incoming, is_synced: true });
+      const validDays = Array.from(
+        new Set(
+          (incoming.days || []).filter((d) => Number.isInteger(d) && d >= 1 && d <= 7),
+        ),
+      ).sort((a, b) => a - b);
+      await db.put('reminders', {
+        ...incoming,
+        days: validDays.length > 0 ? validDays : [1, 2, 3, 4, 5, 6, 7],
+        skip_if_logged: Boolean(incoming.skip_if_logged),
+        is_synced: true,
+      });
       return true;
     }
     return false;

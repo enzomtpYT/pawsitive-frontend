@@ -3,8 +3,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 // Hoisted mock: the e2ee service reads credentials via AuthService
 vi.mock('../authService', () => ({
   AuthService: {
+    isAuthenticated: () => true,
     getAccessToken: () => 'test-token',
     getBackendUrl: () => 'http://test.local',
+    authenticatedFetch: (input: string, init?: RequestInit) => fetch(input, init),
   },
 }));
 
@@ -133,5 +135,20 @@ describe('E2eeService vault + payload codec', () => {
     expect(ok).toBe(false);
     expect(E2eeService.isUnlocked).toBe(false);
     expect(registry.slots.some((s) => s.slot.startsWith('device:'))).toBe(false);
+  });
+
+  it('rejects whitespace-only passphrases and unwraps DEK as non-extractable via unwrapKey', async () => {
+    const unwrapSpy = vi.spyOn(crypto.subtle, 'unwrapKey');
+    const { E2eeService } = await import('../e2eeService');
+
+    expect(await E2eeService.unlockWithPassphrase('        ')).toBe(false);
+    await expect(E2eeService.createVault('        ')).rejects.toThrow(/whitespace/i);
+
+    const ok = await E2eeService.unlockWithPassphrase('correct horse battery staple');
+    expect(ok).toBe(true);
+    expect(unwrapSpy).toHaveBeenCalled();
+    // First unwrapKey call for memory DEK must pass extractable = false
+    const firstCallArgs = unwrapSpy.mock.calls[0];
+    expect(firstCallArgs[5]).toBe(false);
   });
 });

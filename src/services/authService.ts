@@ -1,17 +1,38 @@
-import { ApiTokenInfo, AuthTokenResponse, UserProfile } from '../types/models';
+import {
+  ApiTokenInfo,
+  AuthSessionInfo,
+  AuthTokenResponse,
+  OAuthProviderInfo,
+  UserProfile,
+} from '../types/models';
+import { isValidHttpUrl } from '../utils/security';
 
 const STORAGE_KEYS = {
-  ACCESS_TOKEN: 'pawsitive_access_token',
-  REFRESH_TOKEN: 'pawsitive_refresh_token',
+  LEGACY_ACCESS_TOKEN: 'pawsitive_access_token',
+  LEGACY_REFRESH_TOKEN: 'pawsitive_refresh_token',
+  PAT_TOKEN: 'pawsitive_pat_token',
+  AUTH_MODE: 'pawsitive_auth_mode',
   USER_PROFILE: 'pawsitive_user_profile',
   BACKEND_URL: 'pawsitive_backend_url',
   PKCE_VERIFIER: 'pawsitive_pkce_verifier',
   OAUTH_STATE: 'pawsitive_oauth_state',
 };
 
+type AuthMode = 'cookie' | 'pat';
+
+export class AuthExpiredError extends Error {
+  constructor(message = 'Session expired') {
+    super(message);
+    this.name = 'AuthExpiredError';
+  }
+}
+
 const DEFAULT_BACKEND_URL =
   import.meta.env.VITE_BACKEND_URL ||
   (typeof window !== 'undefined' ? `${window.location.origin}/api/v1` : '/api/v1');
+
+let memoryPatToken: string | null = null;
+let refreshInFlight: Promise<AuthTokenResponse | null> | null = null;
 
 function base64UrlEncode(bytes: Uint8Array): string {
   let binary = '';
@@ -105,21 +126,21 @@ async function generatePkcePair(): Promise<{
   codeVerifier: string;
   codeChallenge: string;
 }> {
-  const randomBytes = new Uint8Array(32);
-  if (typeof window !== 'undefined' && window.crypto?.getRandomValues) {
-    window.crypto.getRandomValues(randomBytes);
-  } else {
-    for (let i = 0; i < 32; i++) {
-      randomBytes[i] = Math.floor(Math.random() * 256);
-    }
+  const cryptoApi = typeof globalThis !== 'undefined' ? globalThis.crypto : undefined;
+  if (!cryptoApi?.getRandomValues) {
+    throw new Error(
+      'Cryptographically secure random generation (crypto.getRandomValues) is unavailable in this browser.',
+    );
   }
+  const randomBytes = new Uint8Array(32);
+  cryptoApi.getRandomValues(randomBytes);
   const codeVerifier = base64UrlEncode(randomBytes);
 
   let challengeBytes: Uint8Array;
-  if (typeof window !== 'undefined' && window.crypto?.subtle) {
+  if (cryptoApi.subtle) {
     const encoder = new TextEncoder();
     const data = encoder.encode(codeVerifier);
-    const digest = await window.crypto.subtle.digest('SHA-256', data);
+    const digest = await cryptoApi.subtle.digest('SHA-256', data);
     challengeBytes = new Uint8Array(digest);
   } else {
     challengeBytes = sha256Bytes(codeVerifier);
@@ -129,25 +150,49 @@ async function generatePkcePair(): Promise<{
   return { codeVerifier, codeChallenge };
 }
 
+function purgeLegacyLocalStorageTokens(): void {
+  localStorage.removeItem(STORAGE_KEYS.LEGACY_ACCESS_TOKEN);
+  localStorage.removeItem(STORAGE_KEYS.LEGACY_REFRESH_TOKEN);
+}
+
 export const AuthService = {
   getBackendUrl(): string {
-    return (
-      localStorage.getItem(STORAGE_KEYS.BACKEND_URL) || DEFAULT_BACKEND_URL
-    ).replace(/\/+$/, '');
+    const stored = localStorage.getItem(STORAGE_KEYS.BACKEND_URL);
+    if (stored && isValidHttpUrl(stored)) {
+      return stored.replace(/\/+$/, '');
+    }
+    return DEFAULT_BACKEND_URL.replace(/\/+$/, '');
   },
 
   setBackendUrl(url: string): void {
     const clean = url.trim().replace(/\/+$/, '');
+    if (!isValidHttpUrl(clean)) {
+      throw new Error('Backend URL must be a valid http:// or https:// URL.');
+    }
     const normalized = clean.endsWith('/api/v1') ? clean : `${clean}/api/v1`;
     localStorage.setItem(STORAGE_KEYS.BACKEND_URL, normalized);
   },
 
-  getAccessToken(): string | null {
-    return localStorage.getItem(STORAGE_KEYS.ACCESS_TOKEN);
+  getAuthMode(): AuthMode | null {
+    const mode = localStorage.getItem(STORAGE_KEYS.AUTH_MODE);
+    if (mode === 'cookie' || mode === 'pat') return mode;
+    if (memoryPatToken || sessionStorage.getItem(STORAGE_KEYS.PAT_TOKEN)) return 'pat';
+    return null;
   },
 
-  getRefreshToken(): string | null {
-    return localStorage.getItem(STORAGE_KEYS.REFRESH_TOKEN);
+  /**
+   * Returns a Bearer token ONLY when signed in via explicit Personal Access Token
+   * (PAT) mode. Cookie-based OIDC sessions authenticate via HttpOnly cookies and
+   * never expose JWT/refresh tokens in localStorage.
+   */
+  getAccessToken(): string | null {
+    if (memoryPatToken) return memoryPatToken;
+    const sessionPat = sessionStorage.getItem(STORAGE_KEYS.PAT_TOKEN);
+    if (sessionPat) {
+      memoryPatToken = sessionPat;
+      return sessionPat;
+    }
+    return null;
   },
 
   getStoredUser(): UserProfile | null {
@@ -161,20 +206,93 @@ export const AuthService = {
   },
 
   isAuthenticated(): boolean {
-    return Boolean(this.getAccessToken());
+    if (this.getAccessToken()) return true;
+    return this.getAuthMode() === 'cookie' && Boolean(this.getStoredUser());
   },
 
-  saveAuthSession(auth: AuthTokenResponse): void {
-    localStorage.setItem(STORAGE_KEYS.ACCESS_TOKEN, auth.access_token);
-    if (auth.refresh_token) {
-      localStorage.setItem(STORAGE_KEYS.REFRESH_TOKEN, auth.refresh_token);
+  /**
+   * Seamless one-time upgrade for browsers upgrading from v1.2.0 (`localStorage` tokens)
+   * to v1.3.0 (`HttpOnly` cookie sessions / sessionStorage PAT). Also detects stale
+   * zombie `pawsitive_user_profile` entries without an active session so the user is
+   * never stuck viewing unsynced local data.
+   */
+  async migrateLegacySessionIfNeeded(): Promise<boolean> {
+    if (this.isAuthenticated()) return true;
+
+    const legacyRefresh = localStorage.getItem(STORAGE_KEYS.LEGACY_REFRESH_TOKEN)?.trim();
+    const legacyAccess = localStorage.getItem(STORAGE_KEYS.LEGACY_ACCESS_TOKEN)?.trim();
+    const storedUser = this.getStoredUser();
+
+    if (legacyRefresh) {
+      try {
+        const res = await fetch(`${this.getBackendUrl()}/auth/refresh`, {
+          method: 'POST',
+          credentials: 'include',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ refresh_token: legacyRefresh }),
+        });
+        if (res.ok) {
+          const data = (await res.json()) as AuthTokenResponse;
+          if (data.user) {
+            this.saveCookieSession(data.user);
+            return true;
+          }
+        }
+      } catch {
+        // Offline — keep legacy refresh token for next online boot
+        return false;
+      }
     }
-    localStorage.setItem(STORAGE_KEYS.USER_PROFILE, JSON.stringify(auth.user));
+
+    if (legacyAccess && legacyAccess.startsWith('paw_pat_')) {
+      purgeLegacyLocalStorageTokens();
+      memoryPatToken = legacyAccess;
+      sessionStorage.setItem(STORAGE_KEYS.PAT_TOKEN, legacyAccess);
+      localStorage.setItem(STORAGE_KEYS.AUTH_MODE, 'pat');
+      return true;
+    }
+
+    if (storedUser || legacyAccess) {
+      // Check if an HttpOnly session cookie is already present (or refreshable)
+      try {
+        const meRes = await fetch(`${this.getBackendUrl()}/auth/me`, {
+          credentials: 'include',
+        });
+        if (meRes.ok) {
+          const freshUser = (await meRes.json()) as UserProfile;
+          this.saveCookieSession(freshUser);
+          return true;
+        }
+        const refreshed = await this.tryRefreshToken();
+        if (refreshed?.user) {
+          return true;
+        }
+        if (meRes.status === 401 || meRes.status === 403) {
+          this.clearAuthSession();
+          return false;
+        }
+      } catch {
+        // Offline — avoid wiping cached profile
+        return false;
+      }
+    }
+
+    return false;
+  },
+
+  saveCookieSession(user: UserProfile): void {
+    memoryPatToken = null;
+    sessionStorage.removeItem(STORAGE_KEYS.PAT_TOKEN);
+    purgeLegacyLocalStorageTokens();
+    localStorage.setItem(STORAGE_KEYS.AUTH_MODE, 'cookie');
+    localStorage.setItem(STORAGE_KEYS.USER_PROFILE, JSON.stringify(user));
   },
 
   clearAuthSession(): void {
-    localStorage.removeItem(STORAGE_KEYS.ACCESS_TOKEN);
-    localStorage.removeItem(STORAGE_KEYS.REFRESH_TOKEN);
+    memoryPatToken = null;
+    sessionStorage.removeItem(STORAGE_KEYS.PAT_TOKEN);
+    purgeLegacyLocalStorageTokens();
+    localStorage.removeItem(STORAGE_KEYS.AUTH_MODE);
     localStorage.removeItem(STORAGE_KEYS.USER_PROFILE);
     sessionStorage.removeItem(STORAGE_KEYS.PKCE_VERIFIER);
     sessionStorage.removeItem(STORAGE_KEYS.OAUTH_STATE);
@@ -185,8 +303,49 @@ export const AuthService = {
   },
 
   /**
-   * Starts VoidAuth OIDC login flow via the backend's `/auth/oauth/voidauth/authorize` endpoint
-   * with PKCE S256 challenge.
+   * Authenticated fetch wrapper used across all backend API calls.
+   * Always sends `credentials: 'include'` for HttpOnly cookie sessions, attaches
+   * `Authorization: Bearer` when in PAT mode (or when `tokenOverride` is supplied),
+   * and transparently retries once after a deduplicated `/auth/refresh` on HTTP 401.
+   */
+  async authenticatedFetch(
+    url: string,
+    init: RequestInit = {},
+    tokenOverride?: string,
+  ): Promise<Response> {
+    const buildRequestInit = (override?: string): RequestInit => {
+      const headers = new Headers(init.headers);
+      const effectiveToken = override?.trim() || this.getAccessToken();
+      if (effectiveToken && !headers.has('Authorization')) {
+        headers.set('Authorization', `Bearer ${effectiveToken}`);
+      }
+      return {
+        ...init,
+        headers,
+        credentials: 'include',
+      };
+    };
+
+    const res = await fetch(url, buildRequestInit(tokenOverride));
+    if (res.status !== 401 || tokenOverride) {
+      return res;
+    }
+
+    // Attempt silent HttpOnly cookie refresh (only relevant for non-PAT sessions)
+    if (this.getAuthMode() === 'pat' && this.getAccessToken()) {
+      return res;
+    }
+
+    const refreshed = await this.tryRefreshToken();
+    if (!refreshed) {
+      return res;
+    }
+
+    return fetch(url, buildRequestInit());
+  },
+
+  /**
+   * Starts OIDC login flow via `/auth/oauth/voidauth/authorize` with PKCE S256.
    */
   async startVoidAuthLogin(): Promise<void> {
     const { codeVerifier, codeChallenge } = await generatePkcePair();
@@ -201,9 +360,10 @@ export const AuthService = {
 
     const res = await fetch(
       `${this.getBackendUrl()}/auth/oauth/voidauth/authorize?${params.toString()}`,
+      { credentials: 'include' },
     );
     if (!res.ok) {
-      throw new Error(`Failed to initialize VoidAuth login (${res.status})`);
+      throw new Error(`Failed to initialize OIDC login (${res.status})`);
     }
     const contentType = res.headers.get('content-type') || '';
     if (!contentType.includes('application/json')) {
@@ -216,13 +376,16 @@ export const AuthService = {
       authorization_url: string;
       state: string;
     };
+    if (!data.authorization_url || !isValidHttpUrl(data.authorization_url)) {
+      throw new Error('Backend returned an invalid OIDC authorization URL.');
+    }
     sessionStorage.setItem(STORAGE_KEYS.OAUTH_STATE, data.state);
     window.location.href = data.authorization_url;
   },
 
   /**
-   * Completes the VoidAuth OIDC callback by verifying state and sending the authorization code
-   * and PKCE verifier to the backend `/auth/oauth/voidauth/callback` endpoint.
+   * Completes the OIDC callback by verifying state and exchanging the code + PKCE
+   * verifier + state with the backend, which sets HttpOnly session cookies.
    */
   async handleOAuthCallback(code: string, state?: string | null): Promise<AuthTokenResponse> {
     const savedState = sessionStorage.getItem(STORAGE_KEYS.OAUTH_STATE);
@@ -239,11 +402,13 @@ export const AuthService = {
       `${this.getBackendUrl()}/auth/oauth/voidauth/callback`,
       {
         method: 'POST',
+        credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           code,
           redirect_uri: redirectUri,
           code_verifier: codeVerifier,
+          state,
         }),
       },
     );
@@ -252,45 +417,47 @@ export const AuthService = {
       const errBody = await res.json().catch(() => ({}));
       throw new Error(
         (errBody as { detail?: string }).detail ||
-          `VoidAuth callback failed with status ${res.status}`,
+          `OIDC callback failed with status ${res.status}`,
       );
     }
 
     const tokenData = (await res.json()) as AuthTokenResponse;
-    this.saveAuthSession(tokenData);
+    this.saveCookieSession(tokenData.user);
     sessionStorage.removeItem(STORAGE_KEYS.PKCE_VERIFIER);
     sessionStorage.removeItem(STORAGE_KEYS.OAUTH_STATE);
     return tokenData;
   },
 
   /**
-   * Allows signing in directly with a Personal Access Token (`paw_pat_...`) or JWT.
+   * Allows signing in directly with a Personal Access Token (`paw_pat_...`).
+   * PATs are kept in sessionStorage/memory only (never localStorage).
    */
   async loginWithPersonalToken(token: string): Promise<UserProfile> {
     const cleanToken = token.trim();
     const res = await fetch(`${this.getBackendUrl()}/auth/me`, {
+      credentials: 'include',
       headers: { Authorization: `Bearer ${cleanToken}` },
     });
     if (!res.ok) {
       throw new Error('Invalid or expired API token.');
     }
     const user = (await res.json()) as UserProfile;
-    localStorage.setItem(STORAGE_KEYS.ACCESS_TOKEN, cleanToken);
+    purgeLegacyLocalStorageTokens();
+    memoryPatToken = cleanToken;
+    sessionStorage.setItem(STORAGE_KEYS.PAT_TOKEN, cleanToken);
+    localStorage.setItem(STORAGE_KEYS.AUTH_MODE, 'pat');
     localStorage.setItem(STORAGE_KEYS.USER_PROFILE, JSON.stringify(user));
     return user;
   },
 
   async fetchCurrentUser(): Promise<UserProfile> {
-    const token = this.getAccessToken();
-    if (!token) throw new Error('Not authenticated');
-    const res = await fetch(`${this.getBackendUrl()}/auth/me`, {
-      headers: { Authorization: `Bearer ${token}` },
-    });
+    if (!this.isAuthenticated()) {
+      throw new AuthExpiredError('Not authenticated');
+    }
+    const res = await this.authenticatedFetch(`${this.getBackendUrl()}/auth/me`);
     if (res.status === 401) {
-      const refreshed = await this.tryRefreshToken();
-      if (refreshed) return refreshed.user;
       this.clearAuthSession();
-      throw new Error('Session expired');
+      throw new AuthExpiredError('Session expired');
     }
     if (!res.ok) {
       throw new Error(`Failed to fetch profile (${res.status})`);
@@ -301,30 +468,57 @@ export const AuthService = {
   },
 
   async tryRefreshToken(): Promise<AuthTokenResponse | null> {
-    const refresh = this.getRefreshToken();
-    if (!refresh) return null;
+    if (refreshInFlight) return refreshInFlight;
+
+    refreshInFlight = (async () => {
+      try {
+        const res = await fetch(`${this.getBackendUrl()}/auth/refresh`, {
+          method: 'POST',
+          credentials: 'include',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({}),
+        });
+        if (!res.ok) return null;
+        const data = (await res.json()) as AuthTokenResponse;
+        if (data.user) {
+          this.saveCookieSession(data.user);
+        }
+        return data;
+      } catch {
+        return null;
+      } finally {
+        refreshInFlight = null;
+      }
+    })();
+
+    return refreshInFlight;
+  },
+
+  /**
+   * Signs out on the backend (revoking refresh token and clearing HttpOnly cookies)
+   * and clears all local auth state.
+   */
+  async logout(): Promise<void> {
     try {
-      const res = await fetch(`${this.getBackendUrl()}/auth/refresh`, {
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      const pat = this.getAccessToken();
+      if (pat) headers['Authorization'] = `Bearer ${pat}`;
+      await fetch(`${this.getBackendUrl()}/auth/logout`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ refresh_token: refresh }),
+        credentials: 'include',
+        headers,
+        body: JSON.stringify({}),
       });
-      if (!res.ok) return null;
-      const data = (await res.json()) as AuthTokenResponse;
-      this.saveAuthSession(data);
-      return data;
     } catch {
-      return null;
+      // Proceed with local session teardown even when offline
     }
+    this.clearAuthSession();
   },
 
   // --- API Tokens Management ---
   async listApiTokens(): Promise<ApiTokenInfo[]> {
-    const token = this.getAccessToken();
-    if (!token) return [];
-    const res = await fetch(`${this.getBackendUrl()}/auth/tokens`, {
-      headers: { Authorization: `Bearer ${token}` },
-    });
+    if (!this.isAuthenticated()) return [];
+    const res = await this.authenticatedFetch(`${this.getBackendUrl()}/auth/tokens`);
     if (!res.ok) return [];
     return (await res.json()) as ApiTokenInfo[];
   },
@@ -334,14 +528,10 @@ export const AuthService = {
     scopes: string[],
     expiresInDays: number | null = 30,
   ): Promise<ApiTokenInfo> {
-    const token = this.getAccessToken();
-    if (!token) throw new Error('Not authenticated');
-    const res = await fetch(`${this.getBackendUrl()}/auth/tokens`, {
+    if (!this.isAuthenticated()) throw new Error('Not authenticated');
+    const res = await this.authenticatedFetch(`${this.getBackendUrl()}/auth/tokens`, {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${token}`,
-      },
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         name,
         scopes,
@@ -359,12 +549,11 @@ export const AuthService = {
   },
 
   async revokeApiToken(tokenId: string): Promise<void> {
-    const token = this.getAccessToken();
-    if (!token) throw new Error('Not authenticated');
-    const res = await fetch(`${this.getBackendUrl()}/auth/tokens/${tokenId}`, {
-      method: 'DELETE',
-      headers: { Authorization: `Bearer ${token}` },
-    });
+    if (!this.isAuthenticated()) throw new Error('Not authenticated');
+    const res = await this.authenticatedFetch(
+      `${this.getBackendUrl()}/auth/tokens/${encodeURIComponent(tokenId)}`,
+      { method: 'DELETE' },
+    );
     if (!res.ok) {
       const errBody = await res.json().catch(() => ({}));
       throw new Error(
@@ -378,18 +567,17 @@ export const AuthService = {
     tokenId: string,
     expiresInDays?: number | null,
   ): Promise<ApiTokenInfo> {
-    const token = this.getAccessToken();
-    if (!token) throw new Error('Not authenticated');
-    const res = await fetch(`${this.getBackendUrl()}/auth/tokens/${tokenId}/refresh`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${token}`,
+    if (!this.isAuthenticated()) throw new Error('Not authenticated');
+    const res = await this.authenticatedFetch(
+      `${this.getBackendUrl()}/auth/tokens/${encodeURIComponent(tokenId)}/refresh`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          expires_in_days: expiresInDays !== undefined ? expiresInDays : null,
+        }),
       },
-      body: JSON.stringify({
-        expires_in_days: expiresInDays !== undefined ? expiresInDays : null,
-      }),
-    });
+    );
     if (!res.ok) {
       const errBody = await res.json().catch(() => ({}));
       throw new Error(
@@ -398,5 +586,70 @@ export const AuthService = {
       );
     }
     return (await res.json()) as ApiTokenInfo;
+  },
+
+  // --- Sessions, Connected Providers & Account Lifecycle (Sprint 2 API) ---
+  async listSessions(): Promise<AuthSessionInfo[]> {
+    if (!this.isAuthenticated()) return [];
+    const res = await this.authenticatedFetch(`${this.getBackendUrl()}/auth/sessions`);
+    if (!res.ok) return [];
+    const data = (await res.json()) as { sessions?: AuthSessionInfo[] };
+    return Array.isArray(data.sessions) ? data.sessions : [];
+  },
+
+  async revokeAllSessions(): Promise<{ revoked_count: number }> {
+    if (!this.isAuthenticated()) throw new Error('Not authenticated');
+    const res = await this.authenticatedFetch(`${this.getBackendUrl()}/auth/sessions/revoke-all`, {
+      method: 'POST',
+    });
+    if (!res.ok) {
+      const errBody = await res.json().catch(() => ({}));
+      throw new Error(
+        (errBody as { detail?: string }).detail ||
+          `Failed to revoke sessions (${res.status})`,
+      );
+    }
+    const data = (await res.json()) as { revoked_count?: number };
+    this.clearAuthSession();
+    return { revoked_count: data.revoked_count ?? 0 };
+  },
+
+  async listProviders(): Promise<OAuthProviderInfo[]> {
+    if (!this.isAuthenticated()) return [];
+    const res = await this.authenticatedFetch(`${this.getBackendUrl()}/auth/providers`);
+    if (!res.ok) return [];
+    const data = (await res.json()) as { providers?: OAuthProviderInfo[] };
+    return Array.isArray(data.providers) ? data.providers : [];
+  },
+
+  async unlinkProvider(provider: string): Promise<void> {
+    if (!this.isAuthenticated()) throw new Error('Not authenticated');
+    const res = await this.authenticatedFetch(
+      `${this.getBackendUrl()}/auth/providers/${encodeURIComponent(provider)}`,
+      { method: 'DELETE' },
+    );
+    if (!res.ok) {
+      const errBody = await res.json().catch(() => ({}));
+      throw new Error(
+        (errBody as { detail?: string }).detail ||
+          `Failed to unlink provider (${res.status})`,
+      );
+    }
+  },
+
+  async deleteAccount(): Promise<void> {
+    if (!this.isAuthenticated()) throw new Error('Not authenticated');
+    const res = await this.authenticatedFetch(
+      `${this.getBackendUrl()}/auth/me?confirm=true`,
+      { method: 'DELETE' },
+    );
+    if (!res.ok) {
+      const errBody = await res.json().catch(() => ({}));
+      throw new Error(
+        (errBody as { detail?: string }).detail ||
+          `Failed to delete account (${res.status})`,
+      );
+    }
+    this.clearAuthSession();
   },
 };

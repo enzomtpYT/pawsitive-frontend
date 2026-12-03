@@ -7,9 +7,9 @@
  *  - opaque wrapped-key slots in the e2ee registry
  *
  * Cryptography (WebCrypto):
- *  - DEK: AES-GCM-256, generated per-user, never stored plaintext
- *  - Vault passphrase → KEK via PBKDF2-SHA-256 (650k iterations) → wraps the DEK
- *  - Device key: non-extractable AES-GCM key persisted in IndexedDB (`vault_keys`)
+ *  - DEK: AES-GCM-256, non-extractable in memory (`extractable: false`), unwrapped via `unwrapKey`
+ *  - Vault passphrase → KEK via PBKDF2-SHA-256 (clamped 100k..5M iterations, default 650k) → wraps DEK
+ *  - Device key: non-extractable AES-GCM key persisted in IndexedDB (`pawsitive_vault_keys`)
  *    → auto-unlocks the DEK on this device without re-entering the passphrase
  *  - Recovery kit: downloadable JSON carrying the passphrase-wrap parameters so
  *    the journal can be restored on a fresh browser even after server loss
@@ -44,12 +44,21 @@ interface RecoveryKit {
   phrase: WrappedBlob;
 }
 
-const PBKDF2_ITERATIONS = 650_000;
+const DEFAULT_PBKDF2_ITERATIONS = 650_000;
+const MIN_PBKDF2_ITERATIONS = 100_000;
+const MAX_PBKDF2_ITERATIONS = 5_000_000;
+const AES_GCM_TAG_BYTES = 16;
 const PAYLOAD_PREFIX = 'pawenc1:';
 const DEVICE_KEY_DB = 'pawsitive_vault_keys';
 
 const TEXT_ENCODER = new TextEncoder();
 const TEXT_DECODER = new TextDecoder();
+
+function clampIterations(raw: unknown): number {
+  const n = typeof raw === 'number' ? raw : Number(raw);
+  if (!Number.isFinite(n) || n <= 0) return DEFAULT_PBKDF2_ITERATIONS;
+  return Math.min(MAX_PBKDF2_ITERATIONS, Math.max(MIN_PBKDF2_ITERATIONS, Math.round(n)));
+}
 
 function b64encode(buf: ArrayBuffer | Uint8Array): string {
   const bytes = buf instanceof Uint8Array ? buf : new Uint8Array(buf);
@@ -69,14 +78,18 @@ function b64decode(s: string): Uint8Array {
 }
 
 function randomBytes(n: number): Uint8Array {
+  if (!globalThis.crypto?.getRandomValues) {
+    throw new Error('Cryptographically secure randomness (crypto.getRandomValues) is unavailable.');
+  }
   const out = new Uint8Array(n);
-  crypto.getRandomValues(out);
+  globalThis.crypto.getRandomValues(out);
   return out;
 }
 
 async function deriveKek(
   passphrase: string,
   salt: Uint8Array,
+  iterations?: unknown,
 ): Promise<CryptoKey> {
   const base = await crypto.subtle.importKey(
     'raw',
@@ -89,13 +102,13 @@ async function deriveKek(
     {
       name: 'PBKDF2',
       salt: salt as BufferSource,
-      iterations: PBKDF2_ITERATIONS,
+      iterations: clampIterations(iterations),
       hash: 'SHA-256',
     },
     base,
     { name: 'AES-GCM', length: 256 },
     false,
-    ['wrapKey', 'unwrapKey', 'encrypt', 'decrypt'],
+    ['wrapKey', 'unwrapKey'],
   );
 }
 
@@ -112,10 +125,15 @@ async function aesEncrypt(key: CryptoKey, plaintext: string): Promise<string> {
 async function aesDecrypt(key: CryptoKey, envelope: string): Promise<string> {
   const [ivB64, dataB64] = envelope.split(':');
   if (!ivB64 || !dataB64) throw new Error('Malformed ciphertext envelope');
+  const iv = b64decode(ivB64);
+  const cipher = b64decode(dataB64);
+  if (iv.byteLength !== 12 || cipher.byteLength < AES_GCM_TAG_BYTES) {
+    throw new Error('Malformed ciphertext envelope');
+  }
   const plaintext = await crypto.subtle.decrypt(
-    { name: 'AES-GCM', iv: b64decode(ivB64) as BufferSource },
+    { name: 'AES-GCM', iv: iv as BufferSource },
     key,
-    b64decode(dataB64) as BufferSource,
+    cipher as BufferSource,
   );
   return TEXT_DECODER.decode(plaintext);
 }
@@ -194,9 +212,25 @@ class E2eeServiceImpl {
   private async unwrapWith(
     blob: { salt?: string; iv: string; blob: string; iterations?: number },
     key: CryptoKey,
+    extractable = false,
   ): Promise<CryptoKey> {
     const iv = b64decode(blob.iv);
     const cipher = b64decode(blob.blob);
+    if (iv.byteLength !== 12 || cipher.byteLength < AES_GCM_TAG_BYTES) {
+      throw new Error('Malformed wrapped key blob');
+    }
+    if (key.usages.includes('unwrapKey')) {
+      return crypto.subtle.unwrapKey(
+        'jwk',
+        cipher as BufferSource,
+        key,
+        { name: 'AES-GCM', iv: iv as BufferSource },
+        { name: 'AES-GCM', length: 256 },
+        extractable,
+        ['encrypt', 'decrypt'],
+      );
+    }
+    // Backwards-compatible path for legacy IDB device keys created with ['encrypt', 'decrypt'] only
     const rawJson = await crypto.subtle.decrypt(
       { name: 'AES-GCM', iv: iv as BufferSource },
       key,
@@ -204,9 +238,9 @@ class E2eeServiceImpl {
     );
     return crypto.subtle.importKey(
       'jwk',
-      JSON.parse(new TextDecoder().decode(rawJson)) as JsonWebKey,
+      JSON.parse(TEXT_DECODER.decode(rawJson)) as JsonWebKey,
       { name: 'AES-GCM', length: 256 },
-      true,
+      extractable,
       ['encrypt', 'decrypt'],
     );
   }
@@ -251,15 +285,17 @@ class E2eeServiceImpl {
     });
   }
 
-  private async loadOrCreateDeviceKey(): Promise<CryptoKey> {
+  private async loadOrCreateDeviceKey(requireWrap = false): Promise<CryptoKey> {
     const db = await this.openDeviceDb();
     try {
       const stored = await this.idbGet<CryptoKey>(db, 'device_key');
-      if (stored) return stored;
+      if (stored && (!requireWrap || stored.usages.includes('wrapKey'))) {
+        return stored;
+      }
       const generated = await crypto.subtle.generateKey(
         { name: 'AES-GCM', length: 256 },
         false,
-        ['encrypt', 'decrypt'],
+        ['wrapKey', 'unwrapKey'],
       );
       await this.idbPut(db, 'device_key', generated);
       return generated;
@@ -268,45 +304,59 @@ class E2eeServiceImpl {
     }
   }
 
-  // ----- Server registry I/O -----
-
-  private async authHeaders(): Promise<{ Authorization: string; 'Content-Type': string }> {
-    const token = AuthService.getAccessToken();
-    if (!token) throw new Error('Not authenticated');
-    return {
-      Authorization: `Bearer ${token}`,
-      'Content-Type': 'application/json',
-    };
+  /**
+   * Wipes the local device key IndexedDB store and device-id metadata (called on logout/teardown).
+   */
+  async clearDeviceKeyStore(): Promise<void> {
+    localStorage.removeItem('pawsitive_device_id');
+    localStorage.removeItem('pawsitive_vault_known_enabled');
+    if (typeof indexedDB === 'undefined') return;
+    try {
+      const db = await this.openDeviceDb();
+      try {
+        await this.idbClear(db);
+      } finally {
+        db.close();
+      }
+    } catch {
+      // Ignore IDB errors during cleanup
+    }
   }
 
-  private async baseUrl(): Promise<string> {
+  // ----- Server registry I/O -----
+
+  private baseUrl(): string {
     return AuthService.getBackendUrl();
   }
 
   async fetchRegistry(): Promise<VaultRegistry> {
-    const res = await fetch(`${await this.baseUrl()}/e2ee/slots`, {
-      headers: { Authorization: (await this.authHeaders()).Authorization },
-    });
+    if (!AuthService.isAuthenticated()) throw new Error('Not authenticated');
+    const res = await AuthService.authenticatedFetch(`${this.baseUrl()}/e2ee/slots`);
     if (!res.ok) throw new Error(`Failed to load vault registry (HTTP ${res.status})`);
     return (await res.json()) as VaultRegistry;
   }
 
   async pushSlots(
     slots: Array<{ slot: string; wrap_type: string; data: Record<string, unknown> }>,
+    forceReset = false,
   ): Promise<void> {
-    const res = await fetch(`${await this.baseUrl()}/e2ee/slots`, {
+    if (!AuthService.isAuthenticated()) throw new Error('Not authenticated');
+    const query = forceReset ? '?force_reset=true' : '';
+    const res = await AuthService.authenticatedFetch(`${this.baseUrl()}/e2ee/slots${query}`, {
       method: 'PUT',
-      headers: await this.authHeaders(),
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ slots }),
     });
     if (!res.ok) throw new Error(`Failed to store vault slot (HTTP ${res.status})`);
   }
 
-  async deleteSlot(slot: string): Promise<void> {
-    const res = await fetch(`${await this.baseUrl()}/e2ee/slots/${encodeURIComponent(slot)}`, {
-      method: 'DELETE',
-      headers: await this.authHeaders(),
-    });
+  async deleteSlot(slot: string, forceReset = false): Promise<void> {
+    if (!AuthService.isAuthenticated()) throw new Error('Not authenticated');
+    const query = forceReset ? '?force_reset=true' : '';
+    const res = await AuthService.authenticatedFetch(
+      `${this.baseUrl()}/e2ee/slots/${encodeURIComponent(slot)}${query}`,
+      { method: 'DELETE' },
+    );
     if (!res.ok) throw new Error(`Failed to delete vault slot (HTTP ${res.status})`);
   }
 
@@ -315,44 +365,51 @@ class E2eeServiceImpl {
   /**
    * Creates a brand-new vault for this user: passphrase → wrapped DEK slots,
    * device auto-unlock enrolment, and a downloadable recovery kit.
-   * Returns the recovery kit to be saved for offline fallback.
+   * The in-memory DEK is always kept non-extractable (`extractable: false`).
    */
   async createVault(passphrase: string): Promise<RecoveryKit> {
-    if (passphrase.length < 8) throw new Error('Passphrase must be at least 8 characters');
+    if (!passphrase.trim()) {
+      throw new Error('Passphrase cannot be empty or whitespace-only.');
+    }
+    if (passphrase.length < 8) {
+      throw new Error('Passphrase must be at least 8 characters');
+    }
     const existingReg = await this.fetchRegistry();
     if (existingReg && existingReg.slots && existingReg.slots.some((s) => s.slot === 'phrase')) {
       throw new Error('An end-to-end encryption vault already exists on this account. Unlock or link with your passphrase instead.');
     }
-    const dek = await crypto.subtle.generateKey(
+    // Temporary extractable DEK used solely during initial wrapKey calls, never persisted
+    const tempDek = await crypto.subtle.generateKey(
       { name: 'AES-GCM', length: 256 },
       true,
       ['encrypt', 'decrypt'],
     );
-    const deviceKey = await this.loadOrCreateDeviceKey();
+    const deviceKey = await this.loadOrCreateDeviceKey(true);
 
-    // Passphrase wrap (salt is the PBKDF2 salt; AES key re-derived in keyWrap below)
+    // Passphrase wrap via wrapKey
     const wrapSalt = randomBytes(16);
-    const kek = await deriveKek(passphrase, wrapSalt);
-    const raw = await crypto.subtle.exportKey('jwk', dek);
+    const kek = await deriveKek(passphrase, wrapSalt, DEFAULT_PBKDF2_ITERATIONS);
     const phraseIv = randomBytes(12);
-    const phraseBlob = await crypto.subtle.encrypt(
-      { name: 'AES-GCM', iv: phraseIv },
+    const phraseBlob = await crypto.subtle.wrapKey(
+      'jwk',
+      tempDek,
       kek,
-      new TextEncoder().encode(JSON.stringify(raw)),
+      { name: 'AES-GCM', iv: phraseIv as BufferSource },
     );
     const phrase: WrappedBlob = {
       salt: b64encode(wrapSalt),
       iv: b64encode(phraseIv),
       blob: b64encode(phraseBlob),
-      iterations: PBKDF2_ITERATIONS,
+      iterations: DEFAULT_PBKDF2_ITERATIONS,
     };
 
-    // Device wrap
+    // Device wrap via wrapKey
     const devIv = randomBytes(12);
-    const devBlob = await crypto.subtle.encrypt(
-      { name: 'AES-GCM', iv: devIv },
+    const devBlob = await crypto.subtle.wrapKey(
+      'jwk',
+      tempDek,
       deviceKey,
-      new TextEncoder().encode(JSON.stringify(raw)),
+      { name: 'AES-GCM', iv: devIv as BufferSource },
     );
     const deviceBlob: WrappedBlob = { iv: b64encode(devIv), blob: b64encode(devBlob) };
 
@@ -366,20 +423,21 @@ class E2eeServiceImpl {
       { slot: 'state', wrap_type: 'state', data: { enabled: true } },
     ]);
 
-    this.dek = dek;
+    // Store strictly non-extractable DEK in memory via unwrapKey
+    this.dek = await this.unwrapWith(deviceBlob, deviceKey, false);
     this.setStatus('unlocked');
     return {
       version: 1,
       created_at: Date.now(),
       kdf: 'PBKDF2-SHA-256',
-      iterations: PBKDF2_ITERATIONS,
+      iterations: DEFAULT_PBKDF2_ITERATIONS,
       phrase,
     };
   }
 
   /**
    * Tries silent device auto-unlock. True when a device-wrapped DEK existed and
-   * unwrapped successfully (fresh browser session keeps the device key in IDB).
+   * unwrapped successfully into a non-extractable CryptoKey.
    */
   async tryAutoUnlock(
     existingRegistry?: Awaited<ReturnType<E2eeServiceImpl['fetchRegistry']>>,
@@ -391,18 +449,14 @@ class E2eeServiceImpl {
         (s) => s.slot === `device:${deviceId()}` && s.wrap_type === 'device',
       );
       if (!slot) return false;
-      const deviceKey = await this.loadOrCreateDeviceKey();
-      const rawJson = await crypto.subtle.decrypt(
-        { name: 'AES-GCM', iv: b64decode(String(slot.data.iv)) as BufferSource },
+      const deviceKey = await this.loadOrCreateDeviceKey(false);
+      this.dek = await this.unwrapWith(
+        {
+          iv: String(slot.data.iv),
+          blob: String(slot.data.blob),
+        },
         deviceKey,
-        b64decode(String(slot.data.blob)) as BufferSource,
-      );
-      this.dek = await crypto.subtle.importKey(
-        'jwk',
-        JSON.parse(new TextDecoder().decode(rawJson)) as JsonWebKey,
-        { name: 'AES-GCM', length: 256 },
-        true,
-        ['encrypt', 'decrypt'],
+        false,
       );
       this.setStatus('unlocked');
       return true;
@@ -412,37 +466,23 @@ class E2eeServiceImpl {
   }
 
   /**
-   * Unlocks with the passphrase: unwraps the DEK, enrols this device for future
-   * silent auto-unlock, and returns the recovered DEK in memory.
+   * Best-effort device slot enrolment using wrapKey without leaving an
+   * extractable DEK in memory.
    */
-  async unlockWithPassphrase(passphrase: string): Promise<boolean> {
-    const registry = await this.fetchRegistry();
-    const phraseSlot = registry.slots.find((s) => s.slot === 'phrase');
-    if (!phraseSlot) throw new Error('No vault found for this account');
+  private async enrolDeviceFromWrappedSlot(
+    blob: { iv: string; blob: string },
+    kek: CryptoKey,
+  ): Promise<void> {
+    if (typeof indexedDB === 'undefined') return;
     try {
-      const salt = b64decode(String(phraseSlot.data.salt ?? ''));
-      const kek = await deriveKek(passphrase, salt);
-      this.dek = await this.unwrapWith(
-        {
-          iv: String(phraseSlot.data.iv),
-          blob: String(phraseSlot.data.blob),
-        },
-        kek,
-      );
-    } catch {
-      return false;
-    }
-    this.setStatus('unlocked');
-
-    // Enrol this device for seamless next-session unlock
-    try {
-      const rawJwk = await crypto.subtle.exportKey('jwk', this.dek!);
-      const deviceKey = await this.loadOrCreateDeviceKey();
+      const tempDek = await this.unwrapWith(blob, kek, true);
+      const deviceKey = await this.loadOrCreateDeviceKey(true);
       const devIv = randomBytes(12);
-      const devBlob = await crypto.subtle.encrypt(
-        { name: 'AES-GCM', iv: devIv },
+      const devBlob = await crypto.subtle.wrapKey(
+        'jwk',
+        tempDek,
         deviceKey,
-        new TextEncoder().encode(JSON.stringify(rawJwk)),
+        { name: 'AES-GCM', iv: devIv as BufferSource },
       );
       await this.pushSlots([
         {
@@ -454,6 +494,31 @@ class E2eeServiceImpl {
     } catch {
       // Device enrolment is best-effort; passphrase unlock still succeeded
     }
+  }
+
+  /**
+   * Unlocks with the passphrase: unwraps the DEK as non-extractable, enrols this
+   * device for future silent auto-unlock, and retains the non-extractable DEK in memory.
+   */
+  async unlockWithPassphrase(passphrase: string): Promise<boolean> {
+    if (!passphrase.trim()) return false;
+    const registry = await this.fetchRegistry();
+    const phraseSlot = registry.slots.find((s) => s.slot === 'phrase');
+    if (!phraseSlot) throw new Error('No vault found for this account');
+    let kek: CryptoKey;
+    const wrapped = {
+      iv: String(phraseSlot.data.iv),
+      blob: String(phraseSlot.data.blob),
+    };
+    try {
+      const salt = b64decode(String(phraseSlot.data.salt ?? ''));
+      kek = await deriveKek(passphrase, salt, phraseSlot.data.iterations);
+      this.dek = await this.unwrapWith(wrapped, kek, false);
+    } catch {
+      return false;
+    }
+    this.setStatus('unlocked');
+    await this.enrolDeviceFromWrappedSlot(wrapped, kek);
     return true;
   }
 
@@ -461,47 +526,24 @@ class E2eeServiceImpl {
    * Unlocks using an imported recovery kit object or JSON string + passphrase.
    */
   async unlockWithRecoveryKit(kitOrJson: string | RecoveryKit, passphrase: string): Promise<boolean> {
+    if (!passphrase.trim()) return false;
     try {
       const kit = typeof kitOrJson === 'string' ? (JSON.parse(kitOrJson) as RecoveryKit) : kitOrJson;
       const phrase = kit.phrase;
       if (!phrase || !phrase.salt || !phrase.iv || !phrase.blob) return false;
       const salt = b64decode(phrase.salt);
-      const kek = await deriveKek(passphrase, salt);
-      this.dek = await this.unwrapWith(
-        {
-          iv: phrase.iv,
-          blob: phrase.blob,
-        },
-        kek,
-      );
+      const kek = await deriveKek(passphrase, salt, phrase.iterations ?? kit.iterations);
+      const wrapped = { iv: phrase.iv, blob: phrase.blob };
+      this.dek = await this.unwrapWith(wrapped, kek, false);
       this.setStatus('unlocked');
-      // Best-effort enrol device
-      try {
-        const rawJwk = await crypto.subtle.exportKey('jwk', this.dek!);
-        const deviceKey = await this.loadOrCreateDeviceKey();
-        const devIv = randomBytes(12);
-        const devBlob = await crypto.subtle.encrypt(
-          { name: 'AES-GCM', iv: devIv },
-          deviceKey,
-          new TextEncoder().encode(JSON.stringify(rawJwk)),
-        );
-        await this.pushSlots([
-          {
-            slot: `device:${deviceId()}`,
-            wrap_type: 'device',
-            data: { iv: b64encode(devIv), blob: b64encode(devBlob) },
-          },
-        ]);
-      } catch {
-        // Enrol is best-effort
-      }
+      await this.enrolDeviceFromWrappedSlot(wrapped, kek);
       return true;
     } catch {
       return false;
     }
   }
 
-  /** Clears the in-memory DEK. Journal stays visible until next page load. */
+  /** Clears the in-memory DEK and notifies subscribers (wiping photo blob caches). */
   lock(): void {
     this.dek = null;
     this.setStatus('locked');
@@ -520,34 +562,33 @@ class E2eeServiceImpl {
     const registry = await this.fetchRegistry();
     const phraseSlot = registry.slots.find((s) => s.slot === 'phrase');
     if (!phraseSlot) throw new Error('No vault found for this account');
+    const iterations = clampIterations(phraseSlot.data.iterations);
     return {
       version: 1,
       created_at: Date.now(),
       kdf: 'PBKDF2-SHA-256',
-      iterations: Number(phraseSlot.data.iterations ?? PBKDF2_ITERATIONS),
+      iterations,
       phrase: {
         salt: String(phraseSlot.data.salt ?? ''),
         iv: String(phraseSlot.data.iv),
         blob: String(phraseSlot.data.blob),
-        iterations: Number(phraseSlot.data.iterations ?? PBKDF2_ITERATIONS),
+        iterations,
       },
     };
   }
 
   /** Permanently disables the vault: decrypt-migration must have already run. */
   async teardownVault(): Promise<void> {
-    localStorage.setItem('pawsitive_vault_known_enabled', 'false');
-    await this.deleteSlot('phrase');
-    await this.deleteSlot('state');
-    await this.deleteSlot(`device:${deviceId()}`);
+    await this.deleteSlot('phrase', true);
+    await this.deleteSlot('state', true);
+    try {
+      await this.deleteSlot(`device:${deviceId()}`, false);
+    } catch {
+      // Device slot may not exist on this browser
+    }
     this.dek = null;
     this.setStatus('off');
-    const db = await this.openDeviceDb();
-    try {
-      await this.idbClear(db);
-    } finally {
-      db.close();
-    }
+    await this.clearDeviceKeyStore();
   }
 
   // ----- Payload codec (used by SyncService) -----
@@ -566,12 +607,15 @@ class E2eeServiceImpl {
     is_deleted: boolean;
     score: number;
     scores: number[];
+    score_timestamps?: number[];
     palette_id: string;
     notes: string | null;
     tags: string[];
     emotions: string[];
     habits: Record<string, number>;
     images: string[];
+    audio_notes?: unknown[];
+    health_metrics?: object;
   }): Promise<{
     id: string;
     date: string;
@@ -584,12 +628,21 @@ class E2eeServiceImpl {
     const payload = await this.encryptPayload({
       score: e.score,
       scores: e.scores,
+      ...(Array.isArray(e.score_timestamps) && e.score_timestamps.length > 0
+        ? { score_timestamps: e.score_timestamps }
+        : {}),
       palette_id: e.palette_id,
       notes: e.notes,
       tags: e.tags,
       emotions: e.emotions,
       habits: e.habits,
       images: e.images,
+      ...(Array.isArray(e.audio_notes) && e.audio_notes.length > 0
+        ? { audio_notes: e.audio_notes }
+        : {}),
+      ...(e.health_metrics && Object.keys(e.health_metrics).length > 0
+        ? { health_metrics: e.health_metrics }
+        : {}),
     });
     return {
       id: e.id,
@@ -658,6 +711,16 @@ class E2eeServiceImpl {
 
   async encryptPhotoBytes(bytes: Uint8Array): Promise<Uint8Array> {
     if (!this.dek) throw new Error('Vault is locked');
+    // Prevent double encryption if already wrapped in PAW1 envelope
+    if (
+      bytes.length >= 32 &&
+      bytes[0] === 0x50 &&
+      bytes[1] === 0x41 &&
+      bytes[2] === 0x57 &&
+      bytes[3] === 0x31
+    ) {
+      return bytes;
+    }
     const iv = randomBytes(12);
     const cipherBuffer = await crypto.subtle.encrypt(
       { name: 'AES-GCM', iv: iv as BufferSource },
@@ -674,7 +737,7 @@ class E2eeServiceImpl {
 
   async decryptPhotoBytes(bytes: Uint8Array): Promise<Uint8Array> {
     if (
-      bytes.length > 32 &&
+      bytes.length >= 32 &&
       bytes[0] === 0x50 &&
       bytes[1] === 0x41 &&
       bytes[2] === 0x57 &&
@@ -683,6 +746,9 @@ class E2eeServiceImpl {
       if (!this.dek) throw new Error('Vault is locked');
       const iv = bytes.subarray(4, 16);
       const cipherAndTag = bytes.subarray(16);
+      if (cipherAndTag.byteLength < AES_GCM_TAG_BYTES) {
+        throw new Error('Malformed encrypted photo blob');
+      }
       const decrypted = await crypto.subtle.decrypt(
         { name: 'AES-GCM', iv: iv as BufferSource },
         this.dek,
@@ -691,6 +757,16 @@ class E2eeServiceImpl {
       return new Uint8Array(decrypted);
     }
     return bytes;
+  }
+
+  /** Encrypts audio memo bytes with the shared PAW1 AES-256-GCM envelope. */
+  async encryptAudioBytes(bytes: Uint8Array): Promise<Uint8Array> {
+    return this.encryptPhotoBytes(bytes);
+  }
+
+  /** Decrypts a PAW1-wrapped audio memo blob (passes plaintext through unchanged). */
+  async decryptAudioBytes(bytes: Uint8Array): Promise<Uint8Array> {
+    return this.decryptPhotoBytes(bytes);
   }
 }
 

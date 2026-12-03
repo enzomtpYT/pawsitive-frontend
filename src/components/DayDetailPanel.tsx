@@ -1,15 +1,105 @@
-import React, { useState, useEffect, useMemo } from 'react';
-import { DayEntry, MoodPalette, TagCategory, TagItem } from '../types/models';
+import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
+import { endOfISOWeek, format, parseISO, startOfISOWeek } from 'date-fns';
+import {
+  AudioAttachment,
+  DayEntry,
+  GoalPeriod,
+  HealthMetrics,
+  MoodPalette,
+  TagCategory,
+  TagItem,
+} from '../types/models';
 import { MoodIcon } from './MoodIcon';
 import { MarkdownView } from './MarkdownView';
+import { VoiceMemosCard } from './VoiceMemosCard';
 import { getMoodColorHex, MOOD_LABELS } from '../theme/palettes';
-import { AuthService } from '../services/authService';
-import { usePhotoUrl } from '../utils/photoResolver';
+import { isDisplayablePhotoRef, usePhotoUrl } from '../utils/photoResolver';
 import { SyncService } from '../services/syncService';
+
+export type MarkdownFormatAction =
+  | 'bold'
+  | 'italic'
+  | 'strike'
+  | 'bullet'
+  | 'numbered'
+  | 'link';
+
+/**
+ * Pure Markdown formatting helper used by the DayDetailPanel notes toolbar.
+ */
+export function applyMarkdownFormat(
+  text: string,
+  selectionStart: number,
+  selectionEnd: number,
+  action: MarkdownFormatAction,
+): { nextText: string; nextCursorStart: number; nextCursorEnd: number } {
+  const start = Math.max(0, Math.min(selectionStart, text.length));
+  const end = Math.max(start, Math.min(selectionEnd, text.length));
+  const before = text.slice(0, start);
+  const selected = text.slice(start, end);
+  const after = text.slice(end);
+
+  const wrapInline = (prefix: string, suffix: string, placeholder: string) => {
+    const inner = selected || placeholder;
+    const inserted = `${prefix}${inner}${suffix}`;
+    return {
+      nextText: `${before}${inserted}${after}`,
+      nextCursorStart: start + prefix.length,
+      nextCursorEnd: start + prefix.length + inner.length,
+    };
+  };
+
+  switch (action) {
+    case 'bold':
+      return wrapInline('**', '**', 'bold text');
+    case 'italic':
+      return wrapInline('*', '*', 'italic text');
+    case 'strike':
+      return wrapInline('~~', '~~', 'strikethrough');
+    case 'link': {
+      const label = selected || 'link text';
+      const urlPlaceholder = 'https://';
+      const inserted = `[${label}](${urlPlaceholder})`;
+      const urlStart = start + label.length + 3;
+      return {
+        nextText: `${before}${inserted}${after}`,
+        nextCursorStart: urlStart,
+        nextCursorEnd: urlStart + urlPlaceholder.length,
+      };
+    }
+    case 'bullet': {
+      const target = selected || 'List item';
+      const formatted = target
+        .split('\n')
+        .map((line) => (line.startsWith('- ') ? line : `- ${line}`))
+        .join('\n');
+      const needsNewline = before.length > 0 && !before.endsWith('\n') ? '\n' : '';
+      return {
+        nextText: `${before}${needsNewline}${formatted}${after}`,
+        nextCursorStart: start + needsNewline.length,
+        nextCursorEnd: start + needsNewline.length + formatted.length,
+      };
+    }
+    case 'numbered': {
+      const target = selected || 'List item';
+      const formatted = target
+        .split('\n')
+        .map((line, i) => `${i + 1}. ${line.replace(/^\d+\.\s+/, '')}`)
+        .join('\n');
+      const needsNewline = before.length > 0 && !before.endsWith('\n') ? '\n' : '';
+      return {
+        nextText: `${before}${needsNewline}${formatted}${after}`,
+        nextCursorStart: start + needsNewline.length,
+        nextCursorEnd: start + needsNewline.length + formatted.length,
+      };
+    }
+  }
+}
 
 interface DayDetailPanelProps {
   date: string;
   entry: DayEntry | null;
+  allEntries?: DayEntry[];
   palette: MoodPalette;
   categories: TagCategory[];
   tags: TagItem[];
@@ -18,6 +108,107 @@ interface DayDetailPanelProps {
   onCreateTag: (categoryId: string, tagName: string) => Promise<void>;
   onClose: () => void;
   onNavigateDate?: (date: string) => void;
+}
+
+export interface HabitGoalProgress {
+  current: number;
+  target: number;
+  pct: number;
+  period: GoalPeriod;
+  achieved: boolean;
+}
+
+function readHabitFromRecord(
+  habits: Record<string, number> | undefined,
+  cat: TagCategory,
+): number {
+  if (!habits) return 0;
+  const raw =
+    habits[cat.name] ??
+    habits[cat.name.toLowerCase()] ??
+    habits[cat.id] ??
+    0;
+  return Number.isFinite(raw) && raw > 0 ? raw : 0;
+}
+
+/**
+ * Computes daily or ISO-week (Mon-Sun) goal progress for a counter or duration habit.
+ */
+export function computeHabitGoalProgress(
+  cat: TagCategory,
+  currentDayValue: number,
+  dateStr: string,
+  allEntries: DayEntry[] = [],
+): HabitGoalProgress | null {
+  if (cat.type !== 'counter' && cat.type !== 'duration') return null;
+  const target = cat.goal_value;
+  if (typeof target !== 'number' || !Number.isFinite(target) || target <= 0) {
+    return null;
+  }
+  const period: GoalPeriod = cat.goal_period === 'weekly' ? 'weekly' : 'daily';
+  const safeDayVal = Number.isFinite(currentDayValue) && currentDayValue > 0 ? currentDayValue : 0;
+
+  let current = safeDayVal;
+  if (period === 'weekly') {
+    const dt = parseISO(dateStr);
+    if (!Number.isNaN(dt.getTime())) {
+      const weekStart = format(startOfISOWeek(dt), 'yyyy-MM-dd');
+      const weekEnd = format(endOfISOWeek(dt), 'yyyy-MM-dd');
+      let sum = safeDayVal;
+      for (const e of allEntries) {
+        if (e.is_deleted || e.date === dateStr) continue;
+        if (e.date >= weekStart && e.date <= weekEnd) {
+          sum += readHabitFromRecord(e.habits, cat);
+        }
+      }
+      current = sum;
+    }
+  }
+
+  const pct = Math.min(100, Math.round((current / target) * 100));
+  return {
+    current,
+    target,
+    pct,
+    period,
+    achieved: current >= target,
+  };
+}
+
+function formatTimestampHHMM(ts: number | undefined): string {
+  if (typeof ts !== 'number' || !Number.isFinite(ts) || ts <= 0) return '';
+  const dt = new Date(ts);
+  if (Number.isNaN(dt.getTime())) return '';
+  return `${String(dt.getHours()).padStart(2, '0')}:${String(dt.getMinutes()).padStart(2, '0')}`;
+}
+
+function applyHHMMToDateMs(dateStr: string, hhmm: string): number {
+  const m = /^(\d{2}):(\d{2})$/.exec(hhmm.trim());
+  if (!m) return 0;
+  const [y, mo, d] = dateStr.split('-').map(Number);
+  const dt = new Date(y, (mo || 1) - 1, d || 1, Number(m[1]), Number(m[2]), 0, 0);
+  return Number.isNaN(dt.getTime()) ? 0 : dt.getTime();
+}
+
+function formatDurationMinutes(mins: number): string {
+  const rounded = Math.round(mins);
+  const hrs = Math.floor(rounded / 60);
+  const rem = rounded % 60;
+  if (hrs > 0) return rem > 0 ? `${hrs}h ${rem}m` : `${hrs}h`;
+  return `${rounded}m`;
+}
+
+function hasAnyHealthMetrics(metrics: HealthMetrics | undefined): boolean {
+  if (!metrics) return false;
+  return (
+    metrics.sleep_minutes != null ||
+    metrics.deep_sleep_min != null ||
+    metrics.rem_sleep_min != null ||
+    metrics.steps != null ||
+    metrics.active_kcal != null ||
+    metrics.hrv_rmssd_ms != null ||
+    metrics.resting_hr != null
+  );
 }
 
 const MONTH_SHORT = [
@@ -39,27 +230,6 @@ function shiftDate(dateStr: string, deltaDays: number): string {
   const nm = String(dt.getMonth() + 1).padStart(2, '0');
   const nd = String(dt.getDate()).padStart(2, '0');
   return `${ny}-${nm}-${nd}`;
-}
-
-function resolvePhotoUrl(img: string): string {
-  if (!img) return '';
-  if (
-    img.startsWith('data:') ||
-    img.startsWith('blob:') ||
-    img.startsWith('http://') ||
-    img.startsWith('https://')
-  ) {
-    return img;
-  }
-  if (img.startsWith('/api/')) {
-    const baseUrl = AuthService.getBackendUrl();
-    const token = AuthService.getAccessToken();
-    const rootUrl = baseUrl.replace(/\/api\/v1$/, '');
-    const fullUrl = `${rootUrl}${img}`;
-    const sep = fullUrl.includes('?') ? '&' : '?';
-    return `${fullUrl}${token ? `${sep}access_token=${encodeURIComponent(token)}` : ''}`;
-  }
-  return '';
 }
 
 const SafePhotoImage: React.FC<{
@@ -108,6 +278,7 @@ const SafePhotoImage: React.FC<{
 export const DayDetailPanel: React.FC<DayDetailPanelProps> = ({
   date,
   entry,
+  allEntries = [],
   palette,
   categories,
   tags,
@@ -124,16 +295,69 @@ export const DayDetailPanel: React.FC<DayDetailPanelProps> = ({
         ? [entry.score]
         : [],
   );
+  const [scoreTimestamps, setScoreTimestamps] = useState<number[]>(
+    entry?.score_timestamps || [],
+  );
   const [selectedTags, setSelectedTags] = useState<string[]>(entry?.tags || []);
   const [selectedEmotions, setSelectedEmotions] = useState<string[]>(entry?.emotions || []);
   const [habits, setHabits] = useState<Record<string, number>>(entry?.habits || {});
   const [notes, setNotes] = useState<string>(entry?.notes || '');
   const [images, setImages] = useState<string[]>(entry?.images || []);
+  const [audioNotes, setAudioNotes] = useState<AudioAttachment[]>(entry?.audio_notes || []);
   const [notesPreview, setNotesPreview] = useState(true);
   const [newTagInputs, setNewTagInputs] = useState<Record<string, string>>({});
   const [openAddTagCat, setOpenAddTagCat] = useState<string | null>(null);
   const [previewIndex, setPreviewIndex] = useState<number | null>(null);
+  const [uploadError, setUploadError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [autoSaveState, setAutoSaveState] = useState<'idle' | 'saving' | 'saved'>('idle');
+  const notesTextareaRef = useRef<HTMLTextAreaElement | null>(null);
+
+  const savedSnapshot = useMemo(
+    () =>
+      JSON.stringify({
+        scores:
+          entry?.scores && entry.scores.length > 0
+            ? entry.scores
+            : entry?.score
+              ? [entry.score]
+              : [],
+        scoreTimestamps: entry?.score_timestamps || [],
+        tags: entry?.tags || [],
+        emotions: entry?.emotions || [],
+        habits: entry?.habits || {},
+        notes: entry?.notes || '',
+        images: entry?.images || [],
+        audioNotes: entry?.audio_notes || [],
+      }),
+    [entry],
+  );
+
+  const draftSnapshot = useMemo(
+    () =>
+      JSON.stringify({
+        scores,
+        scoreTimestamps,
+        tags: selectedTags,
+        emotions: selectedEmotions,
+        habits,
+        notes,
+        images,
+        audioNotes,
+      }),
+    [scores, scoreTimestamps, selectedTags, selectedEmotions, habits, notes, images, audioNotes],
+  );
+
+  const hasContent =
+    scores.length > 0 ||
+    notes.trim().length > 0 ||
+    selectedTags.length > 0 ||
+    selectedEmotions.length > 0 ||
+    images.length > 0 ||
+    audioNotes.length > 0 ||
+    Object.values(habits).some((v) => v > 0);
+
+  const isDirty = draftSnapshot !== savedSnapshot && (entry !== null || hasContent);
 
   useEffect(() => {
     setScores(
@@ -143,13 +367,27 @@ export const DayDetailPanel: React.FC<DayDetailPanelProps> = ({
           ? [entry.score]
           : [],
     );
+    setScoreTimestamps(entry?.score_timestamps || []);
     setSelectedTags(entry?.tags || []);
     setSelectedEmotions(entry?.emotions || []);
     setHabits(entry?.habits || {});
     setNotes(entry?.notes || '');
     setImages(entry?.images || []);
+    setAudioNotes(entry?.audio_notes || []);
     setNotesPreview(true);
+    setAutoSaveState('idle');
   }, [date, entry]);
+
+  // Warn before unloading tab with unsaved changes
+  useEffect(() => {
+    if (!isDirty) return;
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
+  }, [isDirty]);
 
   // Window key listener for enlarged photo viewer (Escape, ArrowLeft, ArrowRight)
   useEffect(() => {
@@ -216,7 +454,13 @@ export const DayDetailPanel: React.FC<DayDetailPanelProps> = ({
   };
 
   const handleAddScore = (score: number) => {
+    const now = Date.now();
     setScores((prev) => [...prev, score]);
+    setScoreTimestamps((prev) => {
+      const padded = [...prev];
+      while (padded.length < scores.length) padded.push(0);
+      return [...padded.slice(0, scores.length), now];
+    });
   };
 
   const handleUpdateScore = (index: number, delta: number) => {
@@ -228,8 +472,19 @@ export const DayDetailPanel: React.FC<DayDetailPanelProps> = ({
     });
   };
 
+  const handleUpdateScoreTime = (index: number, hhmm: string) => {
+    const nextMs = hhmm ? applyHHMMToDateMs(date, hhmm) : 0;
+    setScoreTimestamps((prev) => {
+      const padded = [...prev];
+      while (padded.length < scores.length) padded.push(0);
+      padded[index] = nextMs;
+      return padded;
+    });
+  };
+
   const handleRemoveScore = (index: number) => {
     setScores((prev) => prev.filter((_, i) => i !== index));
+    setScoreTimestamps((prev) => prev.filter((_, i) => i !== index));
   };
 
   const handleToggleTag = (cat: TagCategory, tagName: string) => {
@@ -264,28 +519,27 @@ export const DayDetailPanel: React.FC<DayDetailPanelProps> = ({
   const handleImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = e.target.files;
     if (!files || files.length === 0) return;
+    setUploadError(null);
     const remaining = 4 - images.length;
     const filesToUpload = Array.from(files).slice(0, remaining);
+    e.target.value = '';
 
     filesToUpload.forEach((file) => {
       SyncService.uploadPhoto(file, entry?.id)
         .then((url) => {
           setImages((prev) => [...prev, url].slice(0, 4));
         })
-        .catch(() => {
-          const reader = new FileReader();
-          reader.onload = () => {
-            if (typeof reader.result === 'string') {
-              setImages((prev) => [...prev, reader.result as string].slice(0, 4));
-            }
-          };
-          reader.readAsDataURL(file);
+        .catch((err) => {
+          setUploadError(
+            err instanceof Error ? err.message : 'Failed to upload photo.',
+          );
         });
     });
   };
 
-  const handleSave = async () => {
+  const handleSave = useCallback(async () => {
     setSaving(true);
+    setAutoSaveState('saving');
     try {
       const finalScores = scores.length > 0 ? scores : [3];
       const avgScore = Math.round(
@@ -293,17 +547,25 @@ export const DayDetailPanel: React.FC<DayDetailPanelProps> = ({
       );
       const now = Date.now();
 
+      const normalizedTimestamps =
+        scoreTimestamps.length > 0
+          ? finalScores.map((_, idx) => scoreTimestamps[idx] ?? 0)
+          : undefined;
+
       const updatedEntry: DayEntry = {
-        id: entry?.id || date,
+        id: entry?.id || crypto.randomUUID(),
         user_id: entry?.user_id || null,
         date,
         score: avgScore,
         scores: finalScores,
+        score_timestamps: normalizedTimestamps,
         palette_id: palette.id,
         notes: notes.trim() ? notes : null,
         tags: selectedTags,
         emotions: selectedEmotions,
         images,
+        audio_notes: audioNotes,
+        health_metrics: entry?.health_metrics,
         habits,
         created_at: entry?.created_at || now,
         updated_at: now,
@@ -311,9 +573,77 @@ export const DayDetailPanel: React.FC<DayDetailPanelProps> = ({
         is_deleted: false,
       };
       await onSave(updatedEntry);
+      setAutoSaveState('saved');
     } finally {
       setSaving(false);
     }
+  }, [
+    scores,
+    scoreTimestamps,
+    entry,
+    date,
+    palette.id,
+    notes,
+    selectedTags,
+    selectedEmotions,
+    images,
+    audioNotes,
+    habits,
+    onSave,
+  ]);
+
+  // Listen for Cmd/Ctrl+S global save event
+  useEffect(() => {
+    const onGlobalSave = () => {
+      if (!saving && (isDirty || hasContent)) {
+        void handleSave();
+      }
+    };
+    window.addEventListener('pawsitive:save-day', onGlobalSave);
+    return () => window.removeEventListener('pawsitive:save-day', onGlobalSave);
+  }, [handleSave, saving, isDirty, hasContent]);
+
+  // Debounced auto-save after 2.5s of idle editing when mood score is set
+  useEffect(() => {
+    if (!isDirty || saving || scores.length === 0) return;
+    const timer = window.setTimeout(() => {
+      void handleSave();
+    }, 2500);
+    return () => window.clearTimeout(timer);
+  }, [isDirty, saving, scores.length, draftSnapshot, handleSave]);
+
+  const guardedNavigateDate = (targetDate: string) => {
+    if (!onNavigateDate) return;
+    if (isDirty && !window.confirm('You have unsaved changes on this day. Leave without saving?')) {
+      return;
+    }
+    onNavigateDate(targetDate);
+  };
+
+  const guardedClose = () => {
+    if (isDirty && !window.confirm('You have unsaved changes on this day. Discard and close?')) {
+      return;
+    }
+    onClose();
+  };
+
+  const handleApplyMarkdown = (action: MarkdownFormatAction) => {
+    const textarea = notesTextareaRef.current;
+    const selStart = textarea ? textarea.selectionStart : notes.length;
+    const selEnd = textarea ? textarea.selectionEnd : notes.length;
+    const { nextText, nextCursorStart, nextCursorEnd } = applyMarkdownFormat(
+      notes,
+      selStart,
+      selEnd,
+      action,
+    );
+    setNotes(nextText);
+    window.requestAnimationFrame(() => {
+      if (notesTextareaRef.current) {
+        notesTextareaRef.current.focus();
+        notesTextareaRef.current.setSelectionRange(nextCursorStart, nextCursorEnd);
+      }
+    });
   };
 
   // Compute EmotionEvolutionTrack SVG geometry matching emotion_evolution_track.dart
@@ -372,8 +702,9 @@ export const DayDetailPanel: React.FC<DayDetailPanelProps> = ({
           <button
             type="button"
             className="m3-icon-btn"
-            onClick={onClose}
+            onClick={guardedClose}
             title="Close"
+            aria-label="Close day detail panel"
           >
             <span className="material-symbols-rounded">arrow_back</span>
           </button>
@@ -388,16 +719,18 @@ export const DayDetailPanel: React.FC<DayDetailPanelProps> = ({
               <button
                 type="button"
                 className="m3-icon-btn"
-                onClick={() => onNavigateDate(shiftDate(date, -1))}
-                title="Previous Day"
+                onClick={() => guardedNavigateDate(shiftDate(date, -1))}
+                title="Previous Day ([)"
+                aria-label="Previous day"
               >
                 <span className="material-symbols-rounded">chevron_left</span>
               </button>
               <button
                 type="button"
                 className="m3-icon-btn"
-                onClick={() => onNavigateDate(shiftDate(date, 1))}
-                title="Next Day"
+                onClick={() => guardedNavigateDate(shiftDate(date, 1))}
+                title="Next Day (])"
+                aria-label="Next day"
               >
                 <span className="material-symbols-rounded">chevron_right</span>
               </button>
@@ -409,6 +742,7 @@ export const DayDetailPanel: React.FC<DayDetailPanelProps> = ({
               className="m3-icon-btn"
               onClick={() => onDelete(date)}
               title="Delete Entry"
+              aria-label="Delete entry"
               style={{ color: 'var(--md-sys-color-error)' }}
             >
               <span className="material-symbols-rounded">delete</span>
@@ -529,10 +863,39 @@ export const DayDetailPanel: React.FC<DayDetailPanelProps> = ({
               <div style={{ display: 'flex', flexDirection: 'column' }}>
                 {scores.map((score, i) => {
                   const color = getMoodColorHex(palette, score);
+                  const hhmm = formatTimestampHHMM(scoreTimestamps[i]);
 
                   return (
                     <div key={i} className="timeline-row">
-                      <div style={{ flex: 1 }} />
+                      <div
+                        style={{
+                          flex: 1,
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'flex-start',
+                        }}
+                      >
+                        <input
+                          type="time"
+                          value={hhmm}
+                          onChange={(e) => handleUpdateScoreTime(i, e.target.value)}
+                          aria-label={`Check-in ${i + 1} time`}
+                          title="Check-in time (HH:mm)"
+                          style={{
+                            background: 'var(--md-sys-color-surface-container)',
+                            color: hhmm
+                              ? 'var(--md-sys-color-on-surface-variant)'
+                              : 'var(--md-sys-color-outline)',
+                            border: '1px solid var(--md-sys-color-outline-variant)',
+                            borderRadius: 999,
+                            padding: '2px 8px',
+                            fontSize: 11.5,
+                            fontWeight: 600,
+                            fontFamily: 'inherit',
+                            width: 84,
+                          }}
+                        />
+                      </div>
 
                       {/* Decrement Button (—) */}
                       <button
@@ -542,6 +905,7 @@ export const DayDetailPanel: React.FC<DayDetailPanelProps> = ({
                         onClick={() => handleUpdateScore(i, -1)}
                         style={{ width: 32, height: 32 }}
                         title="Decrease mood"
+                        aria-label={`Decrease check-in ${i + 1} mood`}
                       >
                         <span className="material-symbols-rounded" style={{ fontSize: 18 }}>
                           remove
@@ -596,6 +960,7 @@ export const DayDetailPanel: React.FC<DayDetailPanelProps> = ({
                         onClick={() => handleUpdateScore(i, 1)}
                         style={{ width: 32, height: 32 }}
                         title="Increase mood"
+                        aria-label={`Increase check-in ${i + 1} mood`}
                       >
                         <span className="material-symbols-rounded" style={{ fontSize: 18 }}>
                           add
@@ -620,6 +985,7 @@ export const DayDetailPanel: React.FC<DayDetailPanelProps> = ({
                             color: 'rgba(255,255,255,0.45)',
                           }}
                           title="Remove check-in"
+                          aria-label={`Remove check-in ${i + 1}`}
                         >
                           <span className="material-symbols-rounded" style={{ fontSize: 18 }}>
                             close
@@ -672,6 +1038,7 @@ export const DayDetailPanel: React.FC<DayDetailPanelProps> = ({
         {uniqueCategories.map((cat) => {
           if (cat.type === 'counter') {
             const val = Math.round(getHabitValue(cat));
+            const goal = computeHabitGoalProgress(cat, val, date, allEntries);
             return (
               <div
                 key={cat.id}
@@ -679,77 +1046,140 @@ export const DayDetailPanel: React.FC<DayDetailPanelProps> = ({
                 style={{
                   padding: '12px 16px',
                   display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
+                  flexDirection: 'column',
+                  gap: 10,
                 }}
               >
-                <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                  <span
-                    className="material-symbols-rounded"
-                    style={{ fontSize: 20, color: 'var(--md-sys-color-primary)' }}
-                  >
-                    water_drop
-                  </span>
-                  <div>
-                    <span style={{ fontSize: 16, fontWeight: 700 }}>{cat.name}</span>
-                    {cat.unit && (
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                    <span
+                      className="material-symbols-rounded"
+                      style={{ fontSize: 20, color: 'var(--md-sys-color-primary)' }}
+                    >
+                      water_drop
+                    </span>
+                    <div>
+                      <span style={{ fontSize: 16, fontWeight: 700 }}>{cat.name}</span>
+                      {cat.unit && (
+                        <span
+                          style={{
+                            marginLeft: 8,
+                            fontSize: 12,
+                            color: 'var(--md-sys-color-outline)',
+                            fontWeight: 600,
+                          }}
+                        >
+                          ({cat.unit})
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                    <button
+                      type="button"
+                      className="m3-icon-btn-tonal"
+                      onClick={() => handleSetHabitValue(cat, val - 1)}
+                      disabled={val <= 0}
+                      aria-label={`Decrease ${cat.name}`}
+                    >
+                      <span className="material-symbols-rounded" style={{ fontSize: 18 }}>
+                        remove
+                      </span>
+                    </button>
+                    <div style={{ display: 'flex', alignItems: 'baseline', gap: 4, minWidth: 32, justifyContent: 'center' }}>
                       <span
                         style={{
-                          marginLeft: 8,
-                          fontSize: 12,
-                          color: 'var(--md-sys-color-outline)',
-                          fontWeight: 600,
+                          fontSize: 18,
+                          fontWeight: 700,
+                          textAlign: 'center',
                         }}
                       >
-                        ({cat.unit})
+                        {val}
                       </span>
-                    )}
+                      {cat.unit && (
+                        <span style={{ fontSize: 11, color: 'var(--md-sys-color-on-surface-variant)', fontWeight: 600 }}>
+                          {cat.unit}
+                        </span>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      className="m3-icon-btn-tonal"
+                      onClick={() => handleSetHabitValue(cat, val + 1)}
+                      aria-label={`Increase ${cat.name}`}
+                    >
+                      <span className="material-symbols-rounded" style={{ fontSize: 18 }}>
+                        add
+                      </span>
+                    </button>
                   </div>
                 </div>
 
-                <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-                  <button
-                    type="button"
-                    className="m3-icon-btn-tonal"
-                    onClick={() => handleSetHabitValue(cat, val - 1)}
-                    disabled={val <= 0}
+                {goal && (
+                  <div
+                    aria-label={`${cat.name} ${goal.period} goal progress`}
+                    style={{ display: 'flex', flexDirection: 'column', gap: 5 }}
                   >
-                    <span className="material-symbols-rounded" style={{ fontSize: 18 }}>
-                      remove
-                    </span>
-                  </button>
-                  <div style={{ display: 'flex', alignItems: 'baseline', gap: 4, minWidth: 32, justifyContent: 'center' }}>
-                    <span
+                    <div
                       style={{
-                        fontSize: 18,
-                        fontWeight: 700,
-                        textAlign: 'center',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        fontSize: 11.5,
+                        fontWeight: 600,
+                        color: goal.achieved ? '#66bb6a' : 'var(--md-sys-color-on-surface-variant)',
                       }}
                     >
-                      {val}
-                    </span>
-                    {cat.unit && (
-                      <span style={{ fontSize: 11, color: 'var(--md-sys-color-on-surface-variant)', fontWeight: 600 }}>
-                        {cat.unit}
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                        {goal.achieved && (
+                          <span className="material-symbols-rounded" style={{ fontSize: 15 }}>
+                            check_circle
+                          </span>
+                        )}
+                        {goal.period === 'weekly' ? 'Weekly goal' : 'Daily goal'}:{' '}
+                        {goal.current}/{goal.target}
+                        {cat.unit ? ` ${cat.unit}` : ''}
                       </span>
-                    )}
+                      <span>{goal.pct}%</span>
+                    </div>
+                    <div
+                      role="progressbar"
+                      aria-valuenow={goal.pct}
+                      aria-valuemin={0}
+                      aria-valuemax={100}
+                      style={{
+                        height: 6,
+                        borderRadius: 999,
+                        background: 'var(--md-sys-color-surface-container-highest)',
+                        overflow: 'hidden',
+                      }}
+                    >
+                      <div
+                        style={{
+                          width: `${goal.pct}%`,
+                          height: '100%',
+                          borderRadius: 999,
+                          background: goal.achieved ? '#66bb6a' : 'var(--md-sys-color-primary)',
+                          transition: 'width 0.2s ease',
+                        }}
+                      />
+                    </div>
                   </div>
-                  <button
-                    type="button"
-                    className="m3-icon-btn-tonal"
-                    onClick={() => handleSetHabitValue(cat, val + 1)}
-                  >
-                    <span className="material-symbols-rounded" style={{ fontSize: 18 }}>
-                      add
-                    </span>
-                  </button>
-                </div>
+                )}
               </div>
             );
           }
 
           if (cat.type === 'duration') {
             const mins = Math.round(getHabitValue(cat));
+            const goal = computeHabitGoalProgress(cat, mins, date, allEntries);
             const hrs = Math.floor(mins / 60);
             const remMins = mins % 60;
             const formatted =
@@ -856,6 +1286,62 @@ export const DayDetailPanel: React.FC<DayDetailPanelProps> = ({
                     </button>
                   )}
                 </div>
+
+                {goal && (
+                  <div
+                    aria-label={`${cat.name} ${goal.period} goal progress`}
+                    style={{
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 5,
+                      marginTop: 10,
+                    }}
+                  >
+                    <div
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        fontSize: 11.5,
+                        fontWeight: 600,
+                        color: goal.achieved ? '#66bb6a' : 'var(--md-sys-color-on-surface-variant)',
+                      }}
+                    >
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                        {goal.achieved && (
+                          <span className="material-symbols-rounded" style={{ fontSize: 15 }}>
+                            check_circle
+                          </span>
+                        )}
+                        {goal.period === 'weekly' ? 'Weekly goal' : 'Daily goal'}:{' '}
+                        {formatDurationMinutes(goal.current)} / {formatDurationMinutes(goal.target)}
+                      </span>
+                      <span>{goal.pct}%</span>
+                    </div>
+                    <div
+                      role="progressbar"
+                      aria-valuenow={goal.pct}
+                      aria-valuemin={0}
+                      aria-valuemax={100}
+                      style={{
+                        height: 6,
+                        borderRadius: 999,
+                        background: 'var(--md-sys-color-surface-container-highest)',
+                        overflow: 'hidden',
+                      }}
+                    >
+                      <div
+                        style={{
+                          width: `${goal.pct}%`,
+                          height: '100%',
+                          borderRadius: 999,
+                          background: goal.achieved ? '#66bb6a' : 'var(--md-sys-color-primary)',
+                          transition: 'width 0.2s ease',
+                        }}
+                      />
+                    </div>
+                  </div>
+                )}
               </div>
             );
           }
@@ -909,6 +1395,7 @@ export const DayDetailPanel: React.FC<DayDetailPanelProps> = ({
                   className="m3-icon-btn-tonal"
                   onClick={() => setOpenAddTagCat(isAdding ? null : cat.id)}
                   title={`Add tag to ${cat.name}`}
+                  aria-label={`Add tag to ${cat.name}`}
                 >
                   <span className="material-symbols-rounded" style={{ fontSize: 18 }}>
                     {isAdding ? 'close' : 'add'}
@@ -1067,6 +1554,23 @@ export const DayDetailPanel: React.FC<DayDetailPanelProps> = ({
             </span>
           </div>
 
+          {uploadError && (
+            <div
+              role="alert"
+              style={{
+                marginBottom: 10,
+                padding: '8px 12px',
+                borderRadius: 10,
+                background: 'var(--md-sys-color-error-container)',
+                color: 'var(--md-sys-color-on-error-container)',
+                fontSize: 12,
+                fontWeight: 600,
+              }}
+            >
+              {uploadError}
+            </div>
+          )}
+
           <div
             style={{
               display: 'grid',
@@ -1075,7 +1579,7 @@ export const DayDetailPanel: React.FC<DayDetailPanelProps> = ({
             }}
           >
             {images.map((img, i) => {
-              const photoUrl = resolvePhotoUrl(img);
+              const displayable = isDisplayablePhotoRef(img);
               return (
                 <div
                   key={i}
@@ -1087,7 +1591,7 @@ export const DayDetailPanel: React.FC<DayDetailPanelProps> = ({
                     background: 'var(--md-sys-color-surface-container-high)',
                   }}
                 >
-                  {photoUrl ? (
+                  {displayable ? (
                     <div
                       role="button"
                       tabIndex={0}
@@ -1144,6 +1648,7 @@ export const DayDetailPanel: React.FC<DayDetailPanelProps> = ({
                   )}
                   <button
                     type="button"
+                    aria-label={`Remove photo ${i + 1}`}
                     onClick={() =>
                       setImages((prev) => prev.filter((_, idx) => idx !== i))
                     }
@@ -1191,7 +1696,7 @@ export const DayDetailPanel: React.FC<DayDetailPanelProps> = ({
                 <span style={{ fontSize: 11 }}>Add Photo</span>
                 <input
                   type="file"
-                  accept="image/*"
+                  accept="image/jpeg,image/png,image/webp,image/gif,image/avif,image/heic,image/heif"
                   multiple
                   style={{ display: 'none' }}
                   onChange={handleImageUpload}
@@ -1200,6 +1705,147 @@ export const DayDetailPanel: React.FC<DayDetailPanelProps> = ({
             )}
           </div>
         </div>
+
+        {/* 6.5. Synced Health & Biometrics Card (when present on entry) */}
+        {hasAnyHealthMetrics(entry?.health_metrics) && entry?.health_metrics && (
+          <div className="m3-card" style={{ padding: '14px 16px' }}>
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 10,
+                marginBottom: 10,
+              }}
+            >
+              <span
+                className="material-symbols-rounded"
+                style={{ fontSize: 20, color: 'var(--md-sys-color-primary)' }}
+              >
+                monitor_heart
+              </span>
+              <span style={{ fontSize: 16, fontWeight: 700 }}>Health &amp; Biometrics</span>
+            </div>
+
+            <div
+              style={{
+                display: 'grid',
+                gridTemplateColumns: 'repeat(auto-fill, minmax(118px, 1fr))',
+                gap: 8,
+              }}
+            >
+              {entry.health_metrics.sleep_minutes != null && (
+                <div
+                  style={{
+                    padding: '8px 10px',
+                    borderRadius: 10,
+                    background: 'var(--md-sys-color-surface-container)',
+                  }}
+                >
+                  <div style={{ fontSize: 11, color: 'var(--md-sys-color-outline)', fontWeight: 600 }}>
+                    Sleep
+                  </div>
+                  <div style={{ fontSize: 15, fontWeight: 700 }}>
+                    {formatDurationMinutes(entry.health_metrics.sleep_minutes)}
+                  </div>
+                  {(entry.health_metrics.deep_sleep_min != null ||
+                    entry.health_metrics.rem_sleep_min != null) && (
+                    <div style={{ fontSize: 10.5, color: 'var(--md-sys-color-on-surface-variant)' }}>
+                      {entry.health_metrics.deep_sleep_min != null
+                        ? `Deep ${formatDurationMinutes(entry.health_metrics.deep_sleep_min)}`
+                        : ''}
+                      {entry.health_metrics.deep_sleep_min != null &&
+                      entry.health_metrics.rem_sleep_min != null
+                        ? ' · '
+                        : ''}
+                      {entry.health_metrics.rem_sleep_min != null
+                        ? `REM ${formatDurationMinutes(entry.health_metrics.rem_sleep_min)}`
+                        : ''}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {entry.health_metrics.steps != null && (
+                <div
+                  style={{
+                    padding: '8px 10px',
+                    borderRadius: 10,
+                    background: 'var(--md-sys-color-surface-container)',
+                  }}
+                >
+                  <div style={{ fontSize: 11, color: 'var(--md-sys-color-outline)', fontWeight: 600 }}>
+                    Steps
+                  </div>
+                  <div style={{ fontSize: 15, fontWeight: 700 }}>
+                    {Math.round(entry.health_metrics.steps).toLocaleString()}
+                  </div>
+                </div>
+              )}
+
+              {entry.health_metrics.active_kcal != null && (
+                <div
+                  style={{
+                    padding: '8px 10px',
+                    borderRadius: 10,
+                    background: 'var(--md-sys-color-surface-container)',
+                  }}
+                >
+                  <div style={{ fontSize: 11, color: 'var(--md-sys-color-outline)', fontWeight: 600 }}>
+                    Active Energy
+                  </div>
+                  <div style={{ fontSize: 15, fontWeight: 700 }}>
+                    {Math.round(entry.health_metrics.active_kcal)} kcal
+                  </div>
+                </div>
+              )}
+
+              {entry.health_metrics.hrv_rmssd_ms != null && (
+                <div
+                  style={{
+                    padding: '8px 10px',
+                    borderRadius: 10,
+                    background: 'var(--md-sys-color-surface-container)',
+                  }}
+                >
+                  <div style={{ fontSize: 11, color: 'var(--md-sys-color-outline)', fontWeight: 600 }}>
+                    HRV (RMSSD)
+                  </div>
+                  <div style={{ fontSize: 15, fontWeight: 700 }}>
+                    {Math.round(entry.health_metrics.hrv_rmssd_ms)} ms
+                  </div>
+                </div>
+              )}
+
+              {entry.health_metrics.resting_hr != null && (
+                <div
+                  style={{
+                    padding: '8px 10px',
+                    borderRadius: 10,
+                    background: 'var(--md-sys-color-surface-container)',
+                  }}
+                >
+                  <div style={{ fontSize: 11, color: 'var(--md-sys-color-outline)', fontWeight: 600 }}>
+                    Resting HR
+                  </div>
+                  <div style={{ fontSize: 15, fontWeight: 700 }}>
+                    {Math.round(entry.health_metrics.resting_hr)} bpm
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* 6.75. Voice Memos & Dictation Card */}
+        <VoiceMemosCard
+          entryId={entry?.id}
+          audioNotes={audioNotes}
+          onChangeAudioNotes={setAudioNotes}
+          onAppendDictationToNotes={(spoken) => {
+            setNotes((prev) => (prev.trim() ? `${prev.trim()}\n${spoken}` : spoken));
+            setNotesPreview(false);
+          }}
+        />
 
         {/* 7. Daily Notes Card (Edit / Preview) */}
         <div className="m3-card" style={{ padding: '14px 16px' }}>
@@ -1241,24 +1887,65 @@ export const DayDetailPanel: React.FC<DayDetailPanelProps> = ({
           </div>
 
           {!notesPreview ? (
-            <textarea
-              value={notes}
-              onChange={(e) => setNotes(e.target.value)}
-              rows={4}
-              placeholder="Write your thoughts... (Markdown supported)"
-              style={{
-                width: '100%',
-                background: 'var(--md-sys-color-surface)',
-                color: 'var(--md-sys-color-on-surface)',
-                border: '1px solid rgba(255,255,255,0.1)',
-                borderRadius: 12,
-                padding: 12,
-                fontFamily: 'inherit',
-                fontSize: 14,
-                resize: 'vertical',
-                outline: 'none',
-              }}
-            />
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <div
+                role="toolbar"
+                aria-label="Markdown formatting toolbar"
+                style={{
+                  display: 'flex',
+                  flexWrap: 'wrap',
+                  gap: 4,
+                  padding: '4px 6px',
+                  borderRadius: 10,
+                  background: 'var(--md-sys-color-surface-container)',
+                  border: '1px solid var(--md-sys-color-outline-variant)',
+                }}
+              >
+                {(
+                  [
+                    { action: 'bold', icon: 'format_bold', label: 'Bold' },
+                    { action: 'italic', icon: 'format_italic', label: 'Italic' },
+                    { action: 'strike', icon: 'format_strikethrough', label: 'Strikethrough' },
+                    { action: 'bullet', icon: 'format_list_bulleted', label: 'Bullet list' },
+                    { action: 'numbered', icon: 'format_list_numbered', label: 'Numbered list' },
+                    { action: 'link', icon: 'link', label: 'Insert link' },
+                  ] as const
+                ).map((tool) => (
+                  <button
+                    key={tool.action}
+                    type="button"
+                    className="m3-icon-btn"
+                    onClick={() => handleApplyMarkdown(tool.action)}
+                    title={tool.label}
+                    aria-label={tool.label}
+                    style={{ width: 30, height: 30 }}
+                  >
+                    <span className="material-symbols-rounded" style={{ fontSize: 18 }}>
+                      {tool.icon}
+                    </span>
+                  </button>
+                ))}
+              </div>
+              <textarea
+                ref={notesTextareaRef}
+                value={notes}
+                onChange={(e) => setNotes(e.target.value)}
+                rows={4}
+                placeholder="Write your thoughts... (Markdown supported)"
+                style={{
+                  width: '100%',
+                  background: 'var(--md-sys-color-surface)',
+                  color: 'var(--md-sys-color-on-surface)',
+                  border: '1px solid rgba(255,255,255,0.1)',
+                  borderRadius: 12,
+                  padding: 12,
+                  fontFamily: 'inherit',
+                  fontSize: 14,
+                  resize: 'vertical',
+                  outline: 'none',
+                }}
+              />
+            </div>
           ) : (
             <div
               style={{
@@ -1288,25 +1975,48 @@ export const DayDetailPanel: React.FC<DayDetailPanelProps> = ({
           padding: '12px 16px',
           borderTop: '1px solid rgba(255,255,255,0.06)',
           display: 'flex',
-          justifyContent: 'flex-end',
+          alignItems: 'center',
+          justifyContent: 'space-between',
           gap: 10,
           background: 'var(--md-sys-color-surface)',
         }}
       >
-        <button type="button" className="m3-btn-outlined" onClick={onClose}>
-          Cancel
-        </button>
-        <button
-          type="button"
-          className="m3-btn-filled"
-          onClick={handleSave}
-          disabled={saving}
+        <div
+          aria-live="polite"
+          style={{
+            fontSize: 11.5,
+            fontWeight: 600,
+            color: isDirty
+              ? '#ffb300'
+              : autoSaveState === 'saved'
+                ? '#66bb6a'
+                : 'var(--md-sys-color-outline)',
+          }}
         >
-          <span className="material-symbols-rounded" style={{ fontSize: 18 }}>
-            check
-          </span>
-          {saving ? 'Saving...' : 'Save Entry'}
-        </button>
+          {saving
+            ? 'Saving...'
+            : isDirty
+              ? 'Unsaved changes'
+              : autoSaveState === 'saved'
+                ? 'Saved'
+                : ''}
+        </div>
+        <div style={{ display: 'flex', gap: 10 }}>
+          <button type="button" className="m3-btn-outlined" onClick={guardedClose}>
+            Cancel
+          </button>
+          <button
+            type="button"
+            className="m3-btn-filled"
+            onClick={() => void handleSave()}
+            disabled={saving}
+          >
+            <span className="material-symbols-rounded" style={{ fontSize: 18 }}>
+              check
+            </span>
+            {saving ? 'Saving...' : 'Save Entry'}
+          </button>
+        </div>
       </div>
       {/* Fullscreen / Enlarged Photo Viewer Modal */}
       {previewIndex !== null && images[previewIndex] && (
@@ -1326,15 +2036,6 @@ export const DayDetailPanel: React.FC<DayDetailPanelProps> = ({
             backdropFilter: 'blur(8px)',
           }}
           onClick={() => setPreviewIndex(null)}
-          onKeyDown={(e) => {
-            if (e.key === 'Escape') {
-              setPreviewIndex(null);
-            } else if (e.key === 'ArrowLeft' && previewIndex > 0) {
-              setPreviewIndex(previewIndex - 1);
-            } else if (e.key === 'ArrowRight' && previewIndex < images.length - 1) {
-              setPreviewIndex(previewIndex + 1);
-            }
-          }}
           tabIndex={0}
           ref={(node) => node?.focus()}
         >

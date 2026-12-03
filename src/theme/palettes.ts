@@ -26,6 +26,26 @@ export function getMoodColorHex(palette: MoodPalette, score: number): string {
   return argbToHex(argb);
 }
 
+/**
+ * Returns a WCAG-AA contrast-aware foreground color (`#FFFFFF` or `#1F1F1F`)
+ * matching Flutter's `ThemeData.estimateBrightnessForColor` formula exactly
+ * (`(relativeLuminance + 0.05)^2 > 0.15` => light background => dark text).
+ */
+export function getContrastTextColor(hex: string): '#FFFFFF' | '#1F1F1F' {
+  const cleaned = hex.replace('#', '').trim();
+  if (cleaned.length < 6) return '#FFFFFF';
+  const r8 = parseInt(cleaned.slice(0, 2), 16);
+  const g8 = parseInt(cleaned.slice(2, 4), 16);
+  const b8 = parseInt(cleaned.slice(4, 6), 16);
+  if (Number.isNaN(r8) || Number.isNaN(g8) || Number.isNaN(b8)) return '#FFFFFF';
+  const linearize = (v: number): number => {
+    const s = v / 255;
+    return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+  };
+  const lum = 0.2126 * linearize(r8) + 0.7152 * linearize(g8) + 0.0722 * linearize(b8);
+  return (lum + 0.05) * (lum + 0.05) > 0.15 ? '#1F1F1F' : '#FFFFFF';
+}
+
 export const DEFAULT_PALETTES: MoodPalette[] = [
   {
     id: 'classic',

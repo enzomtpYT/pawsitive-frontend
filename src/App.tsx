@@ -11,14 +11,25 @@ import {
   UserSettings,
 } from './types/models';
 import { LocalDatabase } from './db/localDatabase';
-import { AuthService } from './services/authService';
+import { AuthExpiredError, AuthService } from './services/authService';
 import { E2eeService } from './services/e2eeService';
 import { SyncService } from './services/syncService';
 import { NotificationServiceInstance } from './services/notificationService';
 import { resolvePalette } from './theme/palettes';
 import { clearPhotoBlobCache } from './utils/photoResolver';
+import { clearAudioBlobCache } from './utils/audioResolver';
+import {
+  buildRouteUrl,
+  parseRouteFromLocation,
+  type NavTab,
+  type StatsSubTab,
+} from './utils/urlRouting';
+import type { StatsTimeRange } from './utils/statsAnalytics';
+import { useModalFocusTrap } from './utils/focusTrap';
 import { CalendarView } from './components/CalendarView';
+import { CommandPalette } from './components/CommandPalette';
 import { DayDetailPanel } from './components/DayDetailPanel';
+import { StarterOnboardingCard } from './components/StarterOnboardingCard';
 
 const AuthGate = lazy(() =>
   import('./components/AuthGate').then((m) => ({ default: m.AuthGate })),
@@ -53,7 +64,11 @@ const TabLoadingFallback: React.FC<{ label?: string }> = ({ label = 'Loading...'
   </div>
 );
 
-type NavTab = 'calendar' | 'diary' | 'stats' | 'heart_rate' | 'settings';
+function shiftIsoDate(dateStr: string, deltaDays: number): string {
+  const [y, m, d] = dateStr.split('-').map(Number);
+  const dt = new Date(y, m - 1, d + deltaDays);
+  return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+}
 
 export const App: React.FC = () => {
   const pathname = window.location.pathname;
@@ -61,21 +76,27 @@ export const App: React.FC = () => {
     ? pathname.replace(/^\/widget\/view\//, '').split('/')[0]
     : '';
   const isOAuthCallback = new URLSearchParams(window.location.search).has('code');
+  const initialRoute = useMemo(
+    () => parseRouteFromLocation(window.location.pathname, window.location.search),
+    [],
+  );
   const [user, setUser] = useState<UserProfile | null>(() =>
     AuthService.getStoredUser(),
   );
   const [isReady, setIsReady] = useState<boolean>(false);
   const [syncing, setSyncing] = useState<boolean>(false);
-  const [activeTab, setActiveTab] = useState<NavTab>(() => {
-    if (
-      pathname.startsWith('/ui/integrations') ||
-      pathname.startsWith('/ui/dashboard') ||
-      pathname.startsWith('/ui/widgets')
-    ) {
-      return 'heart_rate';
-    }
-    return 'calendar';
-  });
+  const [activeTab, setActiveTab] = useState<NavTab>(initialRoute.tab);
+  const [statsSubTab, setStatsSubTab] = useState<StatsSubTab>(
+    initialRoute.statsTab ?? 'overview',
+  );
+  const [statsTimeRange, setStatsTimeRange] = useState<StatsTimeRange>(
+    initialRoute.statsRange ?? '90d',
+  );
+  const [showCommandPalette, setShowCommandPalette] = useState<boolean>(false);
+  const [onboardingDismissed, setOnboardingDismissed] = useState<boolean>(
+    () => localStorage.getItem('pawsitive_onboarding_dismissed') === 'true',
+  );
+  const logoutDialogRef = useRef<HTMLDivElement | null>(null);
 
   const [entries, setEntries] = useState<DayEntry[]>([]);
   const [categories, setCategories] = useState<TagCategory[]>([]);
@@ -130,8 +151,30 @@ export const App: React.FC = () => {
     }, 4000);
   }, []);
 
-  const todayStr = useMemo(() => format(new Date(), 'yyyy-MM-dd'), []);
-  const [selectedDate, setSelectedDate] = useState<string>(todayStr);
+  const [todayStr, setTodayStr] = useState<string>(() => format(new Date(), 'yyyy-MM-dd'));
+  const [selectedDate, setSelectedDate] = useState<string>(initialRoute.date ?? todayStr);
+
+  useEffect(() => {
+    const syncToday = () => {
+      const next = format(new Date(), 'yyyy-MM-dd');
+      setTodayStr((prev) => {
+        if (prev !== next) {
+          setSelectedDate((sel) => (sel === prev ? next : sel));
+          return next;
+        }
+        return prev;
+      });
+    };
+    const intervalId = window.setInterval(syncToday, 60_000);
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') syncToday();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      window.clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, []);
   const [drawerOpen, setDrawerOpen] = useState<boolean>(false);
   const [isDesktopWidth, setIsDesktopWidth] = useState<boolean>(() =>
     typeof window !== 'undefined' ? window.innerWidth > 1024 : true,
@@ -167,7 +210,7 @@ export const App: React.FC = () => {
     setReminders(allReminders);
   }, []);
 
-  // Apply Material 3 theme attribute to document root
+  // Apply Material 3 theme attribute to document root (with `system` OS theme support)
   useEffect(() => {
     if (widgetMatch) {
       document.documentElement.classList.add('widget-overlay-mode');
@@ -183,12 +226,76 @@ export const App: React.FC = () => {
     const root = document.documentElement;
     if (settings.is_amoled || settings.theme_mode === 'amoled') {
       root.setAttribute('data-theme', 'amoled');
-    } else if (settings.theme_mode === 'light') {
-      root.setAttribute('data-theme', 'light');
-    } else {
-      root.setAttribute('data-theme', 'dark');
+      return;
     }
+    if (settings.theme_mode === 'light') {
+      root.setAttribute('data-theme', 'light');
+      return;
+    }
+    if (settings.theme_mode === 'system' && typeof window !== 'undefined' && window.matchMedia) {
+      const mq = window.matchMedia('(prefers-color-scheme: light)');
+      const applySystem = () => root.setAttribute('data-theme', mq.matches ? 'light' : 'dark');
+      applySystem();
+      mq.addEventListener('change', applySystem);
+      return () => mq.removeEventListener('change', applySystem);
+    }
+    root.setAttribute('data-theme', 'dark');
   }, [settings.theme_mode, settings.is_amoled, widgetMatch]);
+
+  // URL Deep-Linking: pushState + popstate Back/Forward sync
+  useEffect(() => {
+    if (widgetMatch || isOAuthCallback || !user) return;
+    const nextUrl = buildRouteUrl({
+      tab: activeTab,
+      date: selectedDate !== todayStr ? selectedDate : undefined,
+      statsTab: statsSubTab,
+      statsRange: statsTimeRange,
+    });
+    const currentUrl = `${window.location.pathname}${window.location.search}`;
+    if (nextUrl !== currentUrl) {
+      window.history.pushState({}, '', nextUrl);
+    }
+  }, [widgetMatch, isOAuthCallback, user, activeTab, selectedDate, todayStr, statsSubTab, statsTimeRange]);
+
+  useEffect(() => {
+    if (widgetMatch) return;
+    const onPopState = () => {
+      const parsed = parseRouteFromLocation(window.location.pathname, window.location.search);
+      setActiveTab(parsed.tab);
+      if (parsed.date) setSelectedDate(parsed.date);
+      if (parsed.statsTab) setStatsSubTab(parsed.statsTab);
+      if (parsed.statsRange) setStatsTimeRange(parsed.statsRange);
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, [widgetMatch]);
+
+  // Configurable E2EE Inactivity Auto-Lock Timer
+  useEffect(() => {
+    const idleMinutes = Number(settings.extra_prefs?.vault_auto_lock_minutes ?? 0);
+    if (widgetMatch || !user || vaultStatus !== 'unlocked' || !Number.isFinite(idleMinutes) || idleMinutes <= 0) {
+      return;
+    }
+    let timeoutId: number | null = null;
+    const resetTimer = () => {
+      if (timeoutId !== null) window.clearTimeout(timeoutId);
+      timeoutId = window.setTimeout(() => {
+        E2eeService.lock();
+        showToast('Vault auto-locked after inactivity.');
+      }, idleMinutes * 60_000);
+    };
+    resetTimer();
+    const events: Array<keyof WindowEventMap> = ['pointerdown', 'keydown', 'scroll'];
+    for (const ev of events) {
+      window.addEventListener(ev, resetTimer, { passive: true });
+    }
+    return () => {
+      if (timeoutId !== null) window.clearTimeout(timeoutId);
+      for (const ev of events) {
+        window.removeEventListener(ev, resetTimer);
+      }
+    };
+  }, [widgetMatch, user, vaultStatus, settings.extra_prefs, showToast]);
 
   // Initial session validation & delta downsync
   useEffect(() => {
@@ -202,6 +309,7 @@ export const App: React.FC = () => {
 
     (async () => {
       await reloadLocalState();
+      await AuthService.migrateLegacySessionIfNeeded();
       if (AuthService.isAuthenticated()) {
         try {
           const freshUser = await AuthService.fetchCurrentUser();
@@ -211,11 +319,19 @@ export const App: React.FC = () => {
           setSyncing(true);
           await SyncService.syncAll(false);
           await reloadLocalState();
-        } catch {
-          setUser(null);
+        } catch (err) {
+          if (err instanceof AuthExpiredError) {
+            setUser(null);
+          } else {
+            // Offline or transient server error: keep cached user for local-first access,
+            // and still run E2EE boot fail-closed check.
+            await E2eeService.boot();
+          }
         } finally {
           setSyncing(false);
         }
+      } else if (!AuthService.getStoredUser()) {
+        setUser(null);
       }
       setIsReady(true);
     })();
@@ -324,7 +440,7 @@ export const App: React.FC = () => {
   const handleCreateTag = async (categoryId: string, tagName: string) => {
     const now = Date.now();
     const newTag: TagItem = {
-      id: `tag_${now}`,
+      id: crypto.randomUUID(),
       name: tagName,
       category_id: categoryId,
       is_custom: true,
@@ -408,17 +524,196 @@ export const App: React.FC = () => {
     setShowLogoutConfirm(true);
   };
 
-  const handleLogout = async () => {
+  const handleLogout = useCallback(async () => {
     E2eeService.lock();
     clearPhotoBlobCache();
-    localStorage.removeItem('pawsitive_vault_known_enabled');
+    clearAudioBlobCache();
+    await E2eeService.clearDeviceKeyStore();
+    localStorage.removeItem('hp_hr_token');
+    localStorage.removeItem('hp_hr_ws_url');
+    sessionStorage.removeItem('hp_hr_token');
+    await AuthService.logout();
+    await LocalDatabase.clearAllData();
+    setUser(null);
+  }, []);
+
+  const handleSessionTerminated = useCallback(async () => {
+    E2eeService.lock();
+    clearPhotoBlobCache();
+    clearAudioBlobCache();
+    await E2eeService.clearDeviceKeyStore();
     localStorage.removeItem('hp_hr_token');
     localStorage.removeItem('hp_hr_ws_url');
     sessionStorage.removeItem('hp_hr_token');
     AuthService.clearAuthSession();
     await LocalDatabase.clearAllData();
     setUser(null);
-  };
+  }, []);
+
+  const handleQuickLogMood = useCallback(
+    async (score: number) => {
+      if (vaultStatus === 'locked') return;
+      const existing = entries.find((e) => e.date === selectedDate && !e.is_deleted) || null;
+      const prevScores = existing
+        ? existing.scores && existing.scores.length > 0
+          ? existing.scores
+          : [existing.score]
+        : [];
+      const nextScores = [...prevScores, score];
+      const avgScore = Math.round(nextScores.reduce((a, b) => a + b, 0) / nextScores.length);
+      const now = Date.now();
+      const prevTs = Array.isArray(existing?.score_timestamps) ? [...existing.score_timestamps] : [];
+      while (prevTs.length < prevScores.length) prevTs.push(0);
+      const nextTimestamps = [...prevTs.slice(0, prevScores.length), now];
+      const updated: DayEntry = {
+        id: existing?.id || crypto.randomUUID(),
+        user_id: existing?.user_id || null,
+        date: selectedDate,
+        score: avgScore,
+        scores: nextScores,
+        score_timestamps: nextTimestamps,
+        palette_id: existing?.palette_id || activePalette.id,
+        notes: existing?.notes ?? null,
+        tags: existing?.tags ?? [],
+        emotions: existing?.emotions ?? [],
+        images: existing?.images ?? [],
+        audio_notes: existing?.audio_notes ?? [],
+        health_metrics: existing?.health_metrics,
+        habits: existing?.habits ?? {},
+        created_at: existing?.created_at || now,
+        updated_at: now,
+        is_synced: false,
+        is_deleted: false,
+      };
+      await LocalDatabase.saveEntry(updated);
+      await reloadLocalState();
+      showToast(`Logged mood ${score}/5 for ${selectedDate}`);
+      void handleTriggerSync(false);
+    },
+    [vaultStatus, entries, selectedDate, activePalette.id, reloadLocalState, showToast],
+  );
+
+  const handleBulkTagEntries = useCallback(
+    async (dates: string[], tagName: string) => {
+      for (const d of dates) {
+        const existing = await LocalDatabase.getEntryByDate(d);
+        if (!existing) continue;
+        const nextTags = Array.from(new Set([...(existing.tags || []), tagName]));
+        await LocalDatabase.saveEntry({ ...existing, tags: nextTags });
+      }
+      await reloadLocalState();
+      showToast(`Added #${tagName} to ${dates.length} entries`);
+      void handleTriggerSync(false);
+    },
+    [reloadLocalState, showToast],
+  );
+
+  const handleBulkDeleteEntries = useCallback(
+    async (dates: string[]) => {
+      for (const d of dates) {
+        await LocalDatabase.softDeleteEntry(d);
+      }
+      await reloadLocalState();
+      showToast(`Deleted ${dates.length} entries`);
+      void handleTriggerSync(false);
+    },
+    [reloadLocalState, showToast],
+  );
+
+  const handleApplyStarterTemplate = useCallback(
+    async (cats: TagCategory[], newTags: TagItem[]) => {
+      for (const c of cats) {
+        await LocalDatabase.saveCategory(c);
+      }
+      for (const t of newTags) {
+        await LocalDatabase.saveTag(t);
+      }
+      localStorage.setItem('pawsitive_onboarding_dismissed', 'true');
+      setOnboardingDismissed(true);
+      await reloadLocalState();
+      showToast('Starter template added!');
+      void handleTriggerSync(false);
+    },
+    [reloadLocalState, showToast],
+  );
+
+  const handleStatsRouteChange = useCallback((subTab: StatsSubTab, range: StatsTimeRange) => {
+    setStatsSubTab(subTab);
+    setStatsTimeRange(range);
+  }, []);
+
+  useModalFocusTrap(showLogoutConfirm, logoutDialogRef, () => setShowLogoutConfirm(false));
+
+  // Global Keyboard Shortcuts (Cmd/Ctrl+K, Cmd/Ctrl+S, 1-5, [/], /, Esc)
+  useEffect(() => {
+    if (widgetMatch || !user || isOAuthCallback) return;
+
+    const handleGlobalKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const isEditable = Boolean(
+        target &&
+          (target.tagName === 'INPUT' ||
+            target.tagName === 'TEXTAREA' ||
+            target.tagName === 'SELECT' ||
+            target.isContentEditable),
+      );
+
+      // Cmd/Ctrl+K: Command Palette
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setShowCommandPalette((v) => !v);
+        return;
+      }
+
+      // Cmd/Ctrl+S: Save current DayDetailPanel draft
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
+        e.preventDefault();
+        window.dispatchEvent(new Event('pawsitive:save-day'));
+        return;
+      }
+
+      if (showCommandPalette || showLogoutConfirm || showUnlockModal) return;
+
+      if (e.key === 'Escape') {
+        if (drawerOpen) {
+          setDrawerOpen(false);
+        }
+        return;
+      }
+
+      if (isEditable || e.metaKey || e.ctrlKey || e.altKey) return;
+
+      if (e.key === '[') {
+        e.preventDefault();
+        setSelectedDate((d) => shiftIsoDate(d, -1));
+      } else if (e.key === ']') {
+        e.preventDefault();
+        setSelectedDate((d) => shiftIsoDate(d, 1));
+      } else if (e.key === '/') {
+        e.preventDefault();
+        setActiveTab('diary');
+        window.setTimeout(() => {
+          window.dispatchEvent(new Event('pawsitive:focus-diary-search'));
+        }, 50);
+      } else if (/^[1-5]$/.test(e.key) && vaultStatus !== 'locked') {
+        e.preventDefault();
+        void handleQuickLogMood(Number(e.key));
+      }
+    };
+
+    window.addEventListener('keydown', handleGlobalKeyDown);
+    return () => window.removeEventListener('keydown', handleGlobalKeyDown);
+  }, [
+    widgetMatch,
+    user,
+    isOAuthCallback,
+    showCommandPalette,
+    showLogoutConfirm,
+    showUnlockModal,
+    drawerOpen,
+    vaultStatus,
+    handleQuickLogMood,
+  ]);
 
   // Locked Gate: require VoidAuth / token login before showing any dashboard screen
   if (!isReady) {
@@ -447,9 +742,16 @@ export const App: React.FC = () => {
     { id: 'settings', label: 'Settings', icon: 'tune' },
   ];
 
+  const isVaultLocked = vaultStatus === 'locked';
+  const visibleEntries = isVaultLocked ? [] : entries;
+  const visibleCategories = isVaultLocked ? [] : categories;
+  const visibleTags = isVaultLocked ? [] : tags;
+  const visibleSelectedEntry = isVaultLocked ? null : selectedEntry;
+
   const showDetailDrawer =
-    drawerOpen ||
-    (isDesktopWidth && (activeTab === 'calendar' || activeTab === 'diary'));
+    !isVaultLocked &&
+    (drawerOpen ||
+      (isDesktopWidth && (activeTab === 'calendar' || activeTab === 'diary')));
 
   return (
     <div className="app-shell">
@@ -528,8 +830,18 @@ export const App: React.FC = () => {
             <button
               type="button"
               className="m3-icon-btn"
+              onClick={() => setShowCommandPalette(true)}
+              title="Command Palette (Ctrl/Cmd+K)"
+              aria-label="Open command palette"
+            >
+              <span className="material-symbols-rounded">search</span>
+            </button>
+            <button
+              type="button"
+              className="m3-icon-btn"
               onClick={() => handleTriggerSync(false)}
               title="Sync with Backend"
+              aria-label="Sync with backend"
               disabled={syncing}
             >
               <span className={`material-symbols-rounded ${syncing ? 'spin-anim' : ''}`}>
@@ -541,6 +853,7 @@ export const App: React.FC = () => {
               className="m3-icon-btn"
               onClick={handleInitiateLogout}
               title="Sign Out"
+              aria-label="Sign out"
             >
               <span className="material-symbols-rounded">logout</span>
             </button>
@@ -605,9 +918,23 @@ export const App: React.FC = () => {
               </div>
             )}
 
+            {!isVaultLocked &&
+              !onboardingDismissed &&
+              entries.length === 0 &&
+              categories.length === 0 &&
+              (activeTab === 'calendar' || activeTab === 'diary') && (
+                <StarterOnboardingCard
+                  onApplyTemplate={handleApplyStarterTemplate}
+                  onDismiss={() => {
+                    localStorage.setItem('pawsitive_onboarding_dismissed', 'true');
+                    setOnboardingDismissed(true);
+                  }}
+                />
+              )}
+
             {activeTab === 'calendar' && (
               <CalendarView
-                entries={entries}
+                entries={visibleEntries}
                 palette={activePalette}
                 selectedDate={selectedDate}
                 onSelectDate={handleSelectDate}
@@ -618,10 +945,13 @@ export const App: React.FC = () => {
             {activeTab === 'diary' && (
               <Suspense fallback={<TabLoadingFallback label="Loading diary..." />}>
                 <DiaryView
-                  entries={entries}
+                  entries={visibleEntries}
                   palette={activePalette}
+                  categories={visibleCategories}
                   selectedDate={selectedDate}
                   onSelectDate={handleSelectDate}
+                  onBulkTag={handleBulkTagEntries}
+                  onBulkDelete={handleBulkDeleteEntries}
                 />
               </Suspense>
             )}
@@ -629,11 +959,14 @@ export const App: React.FC = () => {
             {activeTab === 'stats' && (
               <Suspense fallback={<TabLoadingFallback label="Loading analytics studio..." />}>
                 <StatsView
-                  entries={entries}
+                  entries={visibleEntries}
                   palette={activePalette}
-                  categories={categories}
-                  tags={tags}
+                  categories={visibleCategories}
+                  tags={visibleTags}
                   onSelectDate={handleSelectDate}
+                  initialSubTab={statsSubTab}
+                  initialTimeRange={statsTimeRange}
+                  onRouteStateChange={handleStatsRouteChange}
                 />
               </Suspense>
             )}
@@ -700,6 +1033,7 @@ export const App: React.FC = () => {
                 }}
                 onSyncNow={handleTriggerSync}
                 onLogout={handleInitiateLogout}
+                onSessionTerminated={handleSessionTerminated}
               />
               </Suspense>
             )}
@@ -711,10 +1045,11 @@ export const App: React.FC = () => {
           <aside className="app-detail-drawer">
             <DayDetailPanel
               date={selectedDate}
-              entry={selectedEntry}
+              entry={visibleSelectedEntry}
+              allEntries={visibleEntries}
               palette={activePalette}
-              categories={categories}
-              tags={tags}
+              categories={visibleCategories}
+              tags={visibleTags}
               onSave={handleSaveEntry}
               onDelete={handleDeleteEntry}
               onCreateTag={handleCreateTag}
@@ -772,6 +1107,11 @@ export const App: React.FC = () => {
           onClick={() => setShowLogoutConfirm(false)}
         >
           <div
+            ref={logoutDialogRef}
+            role="dialog"
+            aria-modal="true"
+            aria-label={hasUnsyncedOnLogout ? 'Unsynced Data Warning' : 'Sign Out'}
+            tabIndex={-1}
             className="m3-card-elevated"
             style={{
               maxWidth: 420,
@@ -862,6 +1202,26 @@ export const App: React.FC = () => {
           </div>
         </div>
       )}
+
+      {/* Command Palette (Cmd/Ctrl+K) */}
+      <CommandPalette
+        isOpen={showCommandPalette}
+        onClose={() => setShowCommandPalette(false)}
+        entries={visibleEntries}
+        todayStr={todayStr}
+        vaultUnlocked={vaultStatus === 'unlocked'}
+        onNavigateTab={setActiveTab}
+        onSelectDate={handleSelectDate}
+        onQuickLogMood={(s) => void handleQuickLogMood(s)}
+        onLockVault={() => {
+          E2eeService.lock();
+          showToast('Vault locked on this browser.');
+        }}
+        onSwitchTheme={(mode, isAmoled) =>
+          void handleUpdateSettings({ theme_mode: mode, is_amoled: isAmoled })
+        }
+        onSyncNow={() => void handleTriggerSync(false)}
+      />
 
       {/* Vault Unlock Popup Modal */}
       {showUnlockModal && (

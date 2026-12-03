@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { AuthService } from '../services/authService';
 import { E2eeService } from '../services/e2eeService';
+import { isSafeRasterDataUrl } from './security';
 
 const MAX_BLOB_CACHE_ENTRIES = 100;
 const photoBlobCache = new Map<string, string>();
@@ -37,20 +38,80 @@ export function clearPhotoBlobCache(): void {
   inFlightFetches.clear();
 }
 
-async function fetchAndDecryptPhoto(img: string): Promise<string> {
-  let fetchUrl = img;
-  if (img.startsWith('/api/')) {
-    const baseUrl = AuthService.getBackendUrl();
-    const rootUrl = baseUrl.replace(/\/api\/v1$/, '');
-    fetchUrl = `${rootUrl}${img}`;
+// Automatically wipe decrypted photo blobs whenever the E2EE vault locks.
+E2eeService.subscribe(() => {
+  if (E2eeService.status === 'locked') {
+    clearPhotoBlobCache();
+  }
+});
+
+/**
+ * Resolves a remote photo reference against the configured backend origin.
+ * Strictly requires `http:` or `https:` and exact origin match with the backend
+ * before permitting fetch or attaching credentials/Authorization headers.
+ */
+export function resolveSafePhotoTarget(
+  img: string,
+  backendUrl: string = AuthService.getBackendUrl(),
+): { fetchUrl: string; sameOrigin: boolean } | null {
+  const trimmed = (img || '').trim();
+  if (!trimmed) return null;
+
+  let backendOrigin: string;
+  try {
+    const fallbackOrigin =
+      typeof window !== 'undefined' && window.location?.origin
+        ? window.location.origin
+        : 'http://localhost';
+    backendOrigin = new URL(backendUrl, fallbackOrigin).origin;
+  } catch {
+    return null;
   }
 
-  const token = AuthService.getAccessToken();
-  const headers: Record<string, string> = {};
-  if (token) headers['Authorization'] = `Bearer ${token}`;
+  let parsed: URL;
+  try {
+    if (trimmed.startsWith('/api/')) {
+      parsed = new URL(trimmed, backendOrigin);
+    } else {
+      parsed = new URL(trimmed);
+    }
+  } catch {
+    return null;
+  }
+
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    return null;
+  }
+
+  if (parsed.origin !== backendOrigin) {
+    return null;
+  }
+
+  return { fetchUrl: parsed.toString(), sameOrigin: true };
+}
+
+/**
+ * Returns true when `img` is a displayable photo reference (safe raster data URI,
+ * blob URI, or same-origin backend API/media URL).
+ */
+export function isDisplayablePhotoRef(
+  img: string | undefined | null,
+  backendUrl: string = AuthService.getBackendUrl(),
+): boolean {
+  if (!img) return false;
+  if (img.startsWith('blob:')) return true;
+  if (img.startsWith('data:')) return isSafeRasterDataUrl(img);
+  return resolveSafePhotoTarget(img, backendUrl) !== null;
+}
+
+async function fetchAndDecryptPhoto(img: string): Promise<string> {
+  const target = resolveSafePhotoTarget(img);
+  if (!target || !target.sameOrigin) {
+    return '';
+  }
 
   try {
-    const res = await fetch(fetchUrl, { headers });
+    const res = await AuthService.authenticatedFetch(target.fetchUrl);
     if (!res.ok) return '';
     const buf = await res.arrayBuffer();
     const bytes = new Uint8Array(buf);
@@ -58,7 +119,7 @@ async function fetchAndDecryptPhoto(img: string): Promise<string> {
     let mimeType = res.headers.get('content-type') || 'image/jpeg';
 
     if (
-      bytes.length > 32 &&
+      bytes.length >= 32 &&
       bytes[0] === 0x50 &&
       bytes[1] === 0x41 &&
       bytes[2] === 0x57 &&
@@ -81,9 +142,11 @@ async function fetchAndDecryptPhoto(img: string): Promise<string> {
   }
 }
 
-async function resolvePhotoUrlAsync(img: string): Promise<string> {
+export async function resolvePhotoUrlAsync(img: string): Promise<string> {
   if (!img) return '';
-  if (img.startsWith('data:') || img.startsWith('blob:')) return img;
+  if (img.startsWith('blob:')) return img;
+  if (img.startsWith('data:')) return isSafeRasterDataUrl(img) ? img : '';
+
   const cached = photoBlobCache.get(img);
   if (cached) {
     // Refresh LRU order
@@ -105,7 +168,8 @@ async function resolvePhotoUrlAsync(img: string): Promise<string> {
 export function usePhotoUrl(img: string | undefined | null): string {
   const [resolved, setResolved] = useState<string>(() => {
     if (!img) return '';
-    if (img.startsWith('data:') || img.startsWith('blob:')) return img;
+    if (img.startsWith('blob:')) return img;
+    if (img.startsWith('data:')) return isSafeRasterDataUrl(img) ? img : '';
     return photoBlobCache.get(img) || '';
   });
 
@@ -114,8 +178,12 @@ export function usePhotoUrl(img: string | undefined | null): string {
       setResolved('');
       return;
     }
-    if (img.startsWith('data:') || img.startsWith('blob:')) {
+    if (img.startsWith('blob:')) {
       setResolved(img);
+      return;
+    }
+    if (img.startsWith('data:')) {
+      setResolved(isSafeRasterDataUrl(img) ? img : '');
       return;
     }
     if (photoBlobCache.has(img)) {

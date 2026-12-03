@@ -1,10 +1,21 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { AuthService } from '../services/authService';
+import {
+  isSafeRasterDataUrl,
+  isValidHttpUrl,
+  parseSafeOverlayStyles,
+} from '../utils/security';
 
 export interface WidgetRangeColor {
   min_bpm: number;
   max_bpm: number;
   color: string;
+}
+
+export interface WidgetImageThreshold {
+  min_bpm: number;
+  max_bpm?: number | null;
+  image_url: string;
 }
 
 export type WidgetIconType =
@@ -49,7 +60,7 @@ export interface WidgetConfiguration {
   number_animation?: WidgetNumberAnimation;
   background_color: string;
   range_colors: WidgetRangeColor[];
-  image_thresholds: Record<string, unknown>[];
+  image_thresholds: Array<WidgetImageThreshold | Record<string, unknown>>;
   sound_alert_bpm: number | null;
   sound_url: string | null;
   custom_css: string | null;
@@ -60,8 +71,56 @@ export interface TelemetryWidget {
   name: string;
   type: string;
   configuration: WidgetConfiguration;
+  share_token?: string | null;
   created_at: number;
   updated_at: number;
+}
+
+/**
+ * Builds the public OBS Browser Source URL, appending `?token=` when a revocable
+ * share token is configured on the widget.
+ */
+export function buildWidgetOverlayUrl(
+  origin: string,
+  widgetId: string,
+  shareToken?: string | null,
+): string {
+  const base = `${origin}/widget/view/${encodeURIComponent(widgetId)}`;
+  return shareToken ? `${base}?token=${encodeURIComponent(shareToken)}` : base;
+}
+
+/**
+ * Resolves the highest-matching BPM image threshold URL, validating that the URL
+ * uses http(s): or a safe raster data URI.
+ */
+export function resolveActiveImageThreshold(
+  bpm: number | null,
+  thresholds: Array<WidgetImageThreshold | Record<string, unknown>> | undefined,
+): string | null {
+  if (bpm === null || bpm <= 0 || !Array.isArray(thresholds) || thresholds.length === 0) {
+    return null;
+  }
+  const matches = thresholds
+    .map((item) => {
+      const rec = item as Record<string, unknown>;
+      const minBpm = Number(rec.min_bpm);
+      const rawMax = rec.max_bpm;
+      const maxBpm =
+        rawMax === null || rawMax === undefined || rawMax === '' ? null : Number(rawMax);
+      const imageUrl = typeof rec.image_url === 'string' ? rec.image_url.trim() : '';
+      return { minBpm, maxBpm, imageUrl };
+    })
+    .filter(
+      (t) =>
+        Number.isFinite(t.minBpm) &&
+        bpm >= t.minBpm &&
+        (t.maxBpm === null || (Number.isFinite(t.maxBpm) && bpm <= t.maxBpm)) &&
+        t.imageUrl.length > 0 &&
+        (isValidHttpUrl(t.imageUrl) || isSafeRasterDataUrl(t.imageUrl)),
+    )
+    .sort((a, b) => b.minBpm - a.minBpm);
+
+  return matches[0]?.imageUrl ?? null;
 }
 
 /**
@@ -204,6 +263,7 @@ export const WidgetOverlayView: React.FC<{ widgetId: string }> = ({ widgetId }) 
   const [error, setError] = useState<string | null>(null);
   const [animKey, setAnimKey] = useState<number>(0);
   const prevBpmRef = useRef<number | null>(null);
+  const lastSoundAlertRef = useRef<number>(0);
 
   useEffect(() => {
     if (bpm !== prevBpmRef.current && bpm !== null) {
@@ -211,6 +271,52 @@ export const WidgetOverlayView: React.FC<{ widgetId: string }> = ({ widgetId }) 
       setAnimKey((k) => k + 1);
     }
   }, [bpm]);
+
+  // Sound alert when BPM crosses sound_alert_bpm (with 10s cooldown)
+  useEffect(() => {
+    const alertThreshold = widget?.configuration?.sound_alert_bpm;
+    if (
+      paused ||
+      bpm === null ||
+      typeof alertThreshold !== 'number' ||
+      alertThreshold <= 0 ||
+      bpm < alertThreshold
+    ) {
+      return;
+    }
+    const now = Date.now();
+    if (now - lastSoundAlertRef.current < 10_000) return;
+    lastSoundAlertRef.current = now;
+
+    const soundUrl = widget?.configuration?.sound_url?.trim();
+    if (soundUrl && isValidHttpUrl(soundUrl) && typeof Audio !== 'undefined') {
+      try {
+        const audio = new Audio(soundUrl);
+        void audio.play().catch(() => {});
+        return;
+      } catch {
+        // Fallback to Web Audio beep below
+      }
+    }
+
+    try {
+      const AudioCtx = window.AudioContext;
+      if (AudioCtx) {
+        const ctx = new AudioCtx();
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.value = 880;
+        gain.gain.value = 0.08;
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start();
+        osc.stop(ctx.currentTime + 0.16);
+      }
+    } catch {
+      // Browser autoplay restriction or unsupported environment
+    }
+  }, [bpm, paused, widget?.configuration?.sound_alert_bpm, widget?.configuration?.sound_url]);
 
   useEffect(() => {
     document.documentElement.classList.add('widget-overlay-mode');
@@ -252,10 +358,15 @@ export const WidgetOverlayView: React.FC<{ widgetId: string }> = ({ widgetId }) 
     let ws: WebSocket | null = null;
     let reconnectTimer: number | null = null;
 
+    const shareToken = new URLSearchParams(window.location.search).get('token');
+    const tokenQuery = shareToken ? `?token=${encodeURIComponent(shareToken)}` : '';
+
     const loadWidgetAndConnect = async () => {
       try {
         const baseUrl = AuthService.getBackendUrl();
-        const res = await fetch(`${baseUrl}/widgets/public/${encodeURIComponent(widgetId)}`);
+        const res = await fetch(
+          `${baseUrl}/widgets/public/${encodeURIComponent(widgetId)}${tokenQuery}`,
+        );
         if (!res.ok) {
           if (active) setError(`Widget not found (${res.status})`);
           return;
@@ -279,7 +390,8 @@ export const WidgetOverlayView: React.FC<{ widgetId: string }> = ({ widgetId }) 
       const connectStream = () => {
         if (!active) return;
         const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-        const streamUrl = `${proto}//${window.location.host}/api/v2/data/real_time?widget_id=${encodeURIComponent(widgetId)}&types=heart_rate,battery_level,ingestion_pause`;
+        const wsTokenParam = shareToken ? `&token=${encodeURIComponent(shareToken)}` : '';
+        const streamUrl = `${proto}//${window.location.host}/api/v2/data/real_time?widget_id=${encodeURIComponent(widgetId)}${wsTokenParam}&types=heart_rate,battery_level,ingestion_pause`;
         ws = new WebSocket(streamUrl);
         ws.onmessage = (ev) => {
           try {
@@ -397,6 +509,10 @@ export const WidgetOverlayView: React.FC<{ widgetId: string }> = ({ widgetId }) 
   const activeColor = resolveWidgetColor(bpm, cfg);
   const beatCss = resolveBeatAnimation(cfg.beat_animation, paused, bpm);
   const numAnimCss = resolveNumberAnimation(cfg.number_animation);
+  const safeCustomStyles = parseSafeOverlayStyles(cfg.custom_css);
+  const activeThresholdImage = paused
+    ? null
+    : resolveActiveImageThreshold(bpm, cfg.image_thresholds);
 
   const alignment = cfg.alignment || 'top-left';
   const alignmentStyles: Record<WidgetAlignment, React.CSSProperties> = {
@@ -443,10 +559,10 @@ export const WidgetOverlayView: React.FC<{ widgetId: string }> = ({ widgetId }) 
             fontFamily: cfg.font_family || 'Inter, system-ui, sans-serif',
             color: activeColor,
             userSelect: 'none',
+            ...safeCustomStyles,
           } as React.CSSProperties
         }
       >
-        {cfg.custom_css && <style>{cfg.custom_css}</style>}
         {cfg.show_heart_animation && (
           <span
             className="telemetry-widget-heart"
@@ -456,7 +572,21 @@ export const WidgetOverlayView: React.FC<{ widgetId: string }> = ({ widgetId }) 
               filter: 'drop-shadow(0 2px 8px rgba(0,0,0,0.45))',
             }}
           >
-            {renderWidgetIcon(cfg, activeColor, '0.95em')}
+            {activeThresholdImage ? (
+              <img
+                src={activeThresholdImage}
+                alt="BPM threshold"
+                className="telemetry-widget-threshold-img"
+                style={{
+                  width: '0.95em',
+                  height: '0.95em',
+                  objectFit: 'contain',
+                  display: 'block',
+                }}
+              />
+            ) : (
+              renderWidgetIcon(cfg, activeColor, '0.95em')
+            )}
           </span>
         )}
         <div style={{ display: 'flex', alignItems: 'baseline', gap: '0.15em' }}>
@@ -465,10 +595,11 @@ export const WidgetOverlayView: React.FC<{ widgetId: string }> = ({ widgetId }) 
             className="telemetry-widget-bpm"
             style={{
               fontSize: '1em',
-              fontWeight: 800,
+              fontWeight: safeCustomStyles.fontWeight ?? 800,
               lineHeight: 1,
               display: 'inline-block',
-              textShadow: '0 2px 10px rgba(0,0,0,0.55)',
+              textShadow: safeCustomStyles.textShadow ?? '0 2px 10px rgba(0,0,0,0.55)',
+              letterSpacing: safeCustomStyles.letterSpacing,
               animation: numAnimCss,
             }}
           >

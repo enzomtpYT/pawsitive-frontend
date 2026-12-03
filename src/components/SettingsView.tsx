@@ -1,7 +1,10 @@
 import React, { useEffect, useState, useSyncExternalStore } from 'react';
 import {
   ApiTokenInfo,
+  AuthSessionInfo,
+  GoalPeriod,
   MoodPalette,
+  OAuthProviderInfo,
   Reminder,
   TagCategory,
   TagItem,
@@ -53,8 +56,19 @@ interface SettingsViewProps {
   onReorderCategories: (orderedIds: string[]) => Promise<void>;
   onSyncNow: (forceFull?: boolean) => Promise<void>;
   onLogout: () => void;
+  onSessionTerminated?: () => Promise<void>;
   onDeduplicate?: () => Promise<{ tagsRemoved: number; categoriesRemoved: number; entriesCleaned: number }>;
 }
+
+const WEEKDAY_CHIPS: { isoDay: number; label: string; full: string }[] = [
+  { isoDay: 1, label: 'M', full: 'Monday' },
+  { isoDay: 2, label: 'T', full: 'Tuesday' },
+  { isoDay: 3, label: 'W', full: 'Wednesday' },
+  { isoDay: 4, label: 'T', full: 'Thursday' },
+  { isoDay: 5, label: 'F', full: 'Friday' },
+  { isoDay: 6, label: 'S', full: 'Saturday' },
+  { isoDay: 7, label: 'S', full: 'Sunday' },
+];
 
 export const SettingsView: React.FC<SettingsViewProps> = ({
   user,
@@ -76,6 +90,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onReorderCategories,
   onSyncNow,
   onLogout,
+  onSessionTerminated,
   onDeduplicate,
 }) => {
   const [activeSubTab, setActiveSubTab] = useState<SettingsSubTab>('general');
@@ -96,9 +111,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [newCatName, setNewCatName] = useState('');
   const [newCatType, setNewCatType] = useState<'tag' | 'counter' | 'duration'>('tag');
   const [newCatUnit, setNewCatUnit] = useState('');
+  const [newCatGoalValue, setNewCatGoalValue] = useState('');
+  const [newCatGoalPeriod, setNewCatGoalPeriod] = useState<GoalPeriod | ''>('');
   const [editingCatId, setEditingCatId] = useState<string | null>(null);
   const [editingUnit, setEditingUnit] = useState<string>('');
   const [editingName, setEditingName] = useState<string>('');
+  const [editingGoalValue, setEditingGoalValue] = useState<string>('');
+  const [editingGoalPeriod, setEditingGoalPeriod] = useState<GoalPeriod | ''>('');
   const [addingTagCatId, setAddingTagCatId] = useState<string | null>(null);
   const [newTagName, setNewTagName] = useState<string>('');
   const [expandedTagCats, setExpandedTagCats] = useState<Record<string, boolean>>({});
@@ -111,7 +130,19 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   );
   const [newReminderTime, setNewReminderTime] = useState('20:00');
   const [newReminderMessage, setNewReminderMessage] = useState('How was your day today?');
+  const [newReminderDays, setNewReminderDays] = useState<number[]>([1, 2, 3, 4, 5, 6, 7]);
+  const [newReminderSkipIfLogged, setNewReminderSkipIfLogged] = useState<boolean>(false);
+  const [editingReminderId, setEditingReminderId] = useState<string | null>(null);
+  const [editingReminderText, setEditingReminderText] = useState('');
   const [isAddingReminder, setIsAddingReminder] = useState(false);
+
+  // Account Sessions, Providers & Deletion (Sprint 2 API)
+  const [sessions, setSessions] = useState<AuthSessionInfo[]>([]);
+  const [providers, setProviders] = useState<OAuthProviderInfo[]>([]);
+  const [accountSecurityNotice, setAccountSecurityNotice] = useState<string | null>(null);
+  const [accountSecurityBusy, setAccountSecurityBusy] = useState(false);
+  const [deleteConfirmText, setDeleteConfirmText] = useState('');
+  const [showDeleteAccount, setShowDeleteAccount] = useState(false);
 
   // Personal Access Tokens (PATs)
   const [tokens, setTokens] = useState<ApiTokenInfo[]>([]);
@@ -165,7 +196,97 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   useEffect(() => {
     AuthService.listApiTokens().then(setTokens).catch(() => {});
+    AuthService.listSessions().then(setSessions).catch(() => {});
+    AuthService.listProviders().then(setProviders).catch(() => {});
   }, []);
+
+  const autoLockMinutes = Number(settings.extra_prefs?.vault_auto_lock_minutes ?? 0);
+
+  const handleUpdateAutoLock = async (minutes: number) => {
+    const nextPrefs = { ...settings.extra_prefs, vault_auto_lock_minutes: minutes };
+    await onUpdateSettings({ extra_prefs: nextPrefs });
+  };
+
+  const handleUnlockWithRecoveryKitFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setVaultError(null);
+    setVaultNotice(null);
+    if (!vaultPass.trim()) {
+      setVaultError('Enter your vault passphrase first, then choose your recovery kit JSON.');
+      return;
+    }
+    setVaultBusy(true);
+    try {
+      const jsonText = await file.text();
+      const ok = await E2eeService.unlockWithRecoveryKit(jsonText, vaultPass);
+      if (!ok) {
+        setVaultError('Invalid recovery kit or wrong passphrase.');
+      } else {
+        setVaultPass('');
+        setVaultNotice('Vault unlocked via recovery kit — syncing encrypted entries.');
+        await onSyncNow(true);
+      }
+    } catch (err) {
+      setVaultError(err instanceof Error ? err.message : 'Recovery kit unlock failed.');
+    } finally {
+      setVaultBusy(false);
+    }
+  };
+
+  const handleRevokeAllSessions = async () => {
+    if (!window.confirm('Revoke all active sessions across all devices and sign out here?')) {
+      return;
+    }
+    setAccountSecurityBusy(true);
+    setAccountSecurityNotice(null);
+    try {
+      await AuthService.revokeAllSessions();
+      if (onSessionTerminated) {
+        await onSessionTerminated();
+      } else {
+        onLogout();
+      }
+    } catch (err) {
+      setAccountSecurityNotice(err instanceof Error ? err.message : 'Failed to revoke sessions.');
+    } finally {
+      setAccountSecurityBusy(false);
+    }
+  };
+
+  const handleUnlinkProvider = async (providerName: string) => {
+    if (!window.confirm(`Unlink "${providerName}" from your account?`)) return;
+    setAccountSecurityBusy(true);
+    setAccountSecurityNotice(null);
+    try {
+      await AuthService.unlinkProvider(providerName);
+      const refreshed = await AuthService.listProviders();
+      setProviders(refreshed);
+      setAccountSecurityNotice(`Unlinked ${providerName}.`);
+    } catch (err) {
+      setAccountSecurityNotice(err instanceof Error ? err.message : 'Failed to unlink provider.');
+    } finally {
+      setAccountSecurityBusy(false);
+    }
+  };
+
+  const handleDeleteAccount = async () => {
+    if (deleteConfirmText.trim() !== 'DELETE') return;
+    setAccountSecurityBusy(true);
+    setAccountSecurityNotice(null);
+    try {
+      await AuthService.deleteAccount();
+      if (onSessionTerminated) {
+        await onSessionTerminated();
+      } else {
+        onLogout();
+      }
+    } catch (err) {
+      setAccountSecurityNotice(err instanceof Error ? err.message : 'Failed to delete account.');
+      setAccountSecurityBusy(false);
+    }
+  };
 
   const allPalettes = [...DEFAULT_PALETTES, ...customPalettes];
   const activeReminders = reminders.filter((r) => !r.is_deleted);
@@ -193,7 +314,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       title: 'Daily Reminder',
       body: newReminderMessage.trim() || 'How was your day today?',
       time: newReminderTime || '20:00',
-      days: [1, 2, 3, 4, 5, 6, 7],
+      days: newReminderDays.length > 0 ? [...newReminderDays].sort((a, b) => a - b) : [1, 2, 3, 4, 5, 6, 7],
+      skip_if_logged: newReminderSkipIfLogged,
       is_enabled: true,
       created_at: now,
       updated_at: now,
@@ -201,6 +323,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       is_deleted: false,
     };
     await onSaveReminder(newRem);
+    setNewReminderDays([1, 2, 3, 4, 5, 6, 7]);
+    setNewReminderSkipIfLogged(false);
     setIsAddingReminder(false);
 
     if (NotificationServiceInstance.getPermission() === 'default') {
@@ -212,13 +336,22 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     setEditingCatId(cat.id);
     setEditingName(cat.name);
     setEditingUnit(cat.unit || '');
+    setEditingGoalValue(
+      typeof cat.goal_value === 'number' && cat.goal_value > 0 ? String(cat.goal_value) : '',
+    );
+    setEditingGoalPeriod(cat.goal_period ?? '');
   };
 
   const handleSaveCatEdit = async (cat: TagCategory) => {
+    const isHabit = cat.type === 'counter' || cat.type === 'duration';
+    const parsedGoal = Number(editingGoalValue);
+    const hasValidGoal = isHabit && Number.isFinite(parsedGoal) && parsedGoal > 0;
     await onSaveCategory({
       ...cat,
       name: editingName.trim() || cat.name,
       unit: cat.type === 'counter' ? (editingUnit.trim() || null) : null,
+      goal_value: hasValidGoal ? parsedGoal : null,
+      goal_period: hasValidGoal ? (editingGoalPeriod || 'daily') : null,
       updated_at: Date.now(),
     });
     setEditingCatId(null);
@@ -268,7 +401,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     a.href = url;
     a.download = fileName;
     a.click();
-    URL.revokeObjectURL(url);
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
     setVaultNotice(
       `${noticePrefix} Recovery kit "${fileName}" downloaded. Keep it outside this browser — without it, a forgotten passphrase cannot be recovered.`,
     );
@@ -277,6 +410,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const handleEnableVault = async () => {
     setVaultError(null);
     setVaultNotice(null);
+    if (!vaultPass.trim()) {
+      setVaultError('Passphrase cannot be empty or whitespace-only.');
+      return;
+    }
     if (vaultPass.length < 8) {
       setVaultError('Passphrase must be at least 8 characters.');
       return;
@@ -301,7 +438,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const handleUnlockVault = async () => {
     setVaultError(null);
     setVaultNotice(null);
-    if (!vaultPass) {
+    if (!vaultPass.trim()) {
       setVaultError('Enter your vault passphrase.');
       return;
     }
@@ -323,6 +460,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   };
 
   const handleDisableVault = async () => {
+    if (vaultStatus !== 'unlocked') {
+      setVaultError('Unlock your vault before disabling encryption.');
+      return;
+    }
     if (
       !window.confirm(
         'Disable end-to-end encryption? Your journal will be re-synced to the server IN PLAINTEXT and wrapped key material will be deleted. Continue?',
@@ -431,12 +572,17 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const handleAddCategory = async () => {
     if (!newCatName.trim()) return;
     const now = Date.now();
+    const isHabit = newCatType === 'counter' || newCatType === 'duration';
+    const parsedGoal = Number(newCatGoalValue);
+    const hasValidGoal = isHabit && Number.isFinite(parsedGoal) && parsedGoal > 0;
     const cat: TagCategory = {
       id: crypto.randomUUID(),
       name: newCatName.trim(),
       description: '',
       type: newCatType,
       unit: newCatType === 'counter' ? (newCatUnit.trim() || null) : null,
+      goal_value: hasValidGoal ? parsedGoal : null,
+      goal_period: hasValidGoal ? (newCatGoalPeriod || 'daily') : null,
       icon_code: null,
       is_default: false,
       created_at: now,
@@ -447,6 +593,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     await onSaveCategory(cat);
     setNewCatName('');
     setNewCatUnit('');
+    setNewCatGoalValue('');
+    setNewCatGoalPeriod('');
     setShowCategoryCreator(false);
   };
 
@@ -555,7 +703,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     a.href = url;
     a.download = `pawsitive-backup-${new Date().toISOString().slice(0, 10)}.json`;
     a.click();
-    URL.revokeObjectURL(url);
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
   const handleRunDeduplication = async () => {
@@ -730,9 +878,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <div className="segmented-group">
                 {(
                   [
+                    { id: 'system', label: 'System', amoled: false },
+                    { id: 'light', label: 'Light', amoled: false },
                     { id: 'dark', label: 'Dark M3', amoled: false },
                     { id: 'amoled', label: 'AMOLED', amoled: true },
-                    { id: 'light', label: 'Light', amoled: false },
                   ] as const
                 ).map((opt) => {
                   const active =
@@ -991,72 +1140,200 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   No reminders scheduled yet.
                 </div>
               ) : (
-                activeReminders.map((rem) => (
-                  <div
-                    key={rem.id}
-                    className="m3-surface-inset"
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                      flexWrap: 'wrap',
-                      gap: 12,
-                      padding: '10px 14px',
-                    }}
-                  >
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-                      <input
-                        type="time"
-                        value={rem.time}
-                        onChange={(e) =>
-                          void onSaveReminder({
-                            ...rem,
-                            time: e.target.value || rem.time,
-                            updated_at: Date.now(),
-                            is_synced: false,
-                          })
-                        }
-                        className="m3-input"
-                        style={{ width: 'auto', padding: '5px 8px', fontWeight: 700 }}
-                      />
-                      <div>
-                        <div style={{ fontSize: 14, fontWeight: 600 }}>{rem.body || rem.title}</div>
-                        <div style={{ fontSize: 11.5, color: 'var(--md-sys-color-outline)' }}>
-                          Daily at {rem.time}
+                activeReminders.map((rem) => {
+                  const remDays = rem.days && rem.days.length > 0 ? rem.days : [1, 2, 3, 4, 5, 6, 7];
+                  const isEditingMsg = editingReminderId === rem.id;
+                  return (
+                    <div
+                      key={rem.id}
+                      className="m3-surface-inset"
+                      style={{
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 10,
+                        padding: '10px 14px',
+                      }}
+                    >
+                      <div
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          flexWrap: 'wrap',
+                          gap: 12,
+                        }}
+                      >
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 12, flex: 1, minWidth: 200 }}>
+                          <input
+                            type="time"
+                            aria-label={`Reminder time for ${rem.body || rem.title}`}
+                            value={rem.time}
+                            onChange={(e) =>
+                              void onSaveReminder({
+                                ...rem,
+                                time: e.target.value || rem.time,
+                                updated_at: Date.now(),
+                                is_synced: false,
+                              })
+                            }
+                            className="m3-input"
+                            style={{ width: 'auto', padding: '5px 8px', fontWeight: 700 }}
+                          />
+                          {isEditingMsg ? (
+                            <div style={{ display: 'flex', gap: 6, flex: 1, alignItems: 'center' }}>
+                              <input
+                                type="text"
+                                value={editingReminderText}
+                                onChange={(e) => setEditingReminderText(e.target.value)}
+                                aria-label="Edit reminder message"
+                                className="m3-input"
+                                style={{ flex: 1, padding: '5px 10px', fontSize: 13 }}
+                              />
+                              <button
+                                type="button"
+                                className="m3-btn-filled"
+                                style={{ padding: '5px 10px', fontSize: 12 }}
+                                onClick={() => {
+                                  void onSaveReminder({
+                                    ...rem,
+                                    body: editingReminderText.trim() || rem.body,
+                                    updated_at: Date.now(),
+                                    is_synced: false,
+                                  });
+                                  setEditingReminderId(null);
+                                }}
+                              >
+                                Save
+                              </button>
+                              <button
+                                type="button"
+                                className="m3-btn-outlined"
+                                style={{ padding: '5px 10px', fontSize: 12 }}
+                                onClick={() => setEditingReminderId(null)}
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          ) : (
+                            <div>
+                              <div style={{ fontSize: 14, fontWeight: 600 }}>{rem.body || rem.title}</div>
+                              <div style={{ fontSize: 11.5, color: 'var(--md-sys-color-outline)' }}>
+                                {remDays.length === 7 ? 'Every day' : `${remDays.length} days/wk`} at {rem.time}
+                              </div>
+                            </div>
+                          )}
+                        </div>
+
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                          {!isEditingMsg && (
+                            <button
+                              type="button"
+                              className="m3-icon-btn"
+                              onClick={() => {
+                                setEditingReminderId(rem.id);
+                                setEditingReminderText(rem.body || rem.title || '');
+                              }}
+                              title="Edit reminder message"
+                              aria-label="Edit reminder message"
+                            >
+                              <span className="material-symbols-rounded" style={{ fontSize: 18 }}>
+                                edit
+                              </span>
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            className={`tag-chip ${rem.is_enabled ? 'selected' : ''}`}
+                            style={{ fontSize: 12, padding: '4px 10px' }}
+                            onClick={() =>
+                              void onSaveReminder({
+                                ...rem,
+                                is_enabled: !rem.is_enabled,
+                                updated_at: Date.now(),
+                                is_synced: false,
+                              })
+                            }
+                          >
+                            {rem.is_enabled ? 'Enabled' : 'Disabled'}
+                          </button>
+                          <button
+                            type="button"
+                            className="m3-icon-btn"
+                            onClick={() => void onDeleteReminder(rem.id)}
+                            style={{ color: 'var(--md-sys-color-error)' }}
+                            title="Delete reminder"
+                            aria-label="Delete reminder"
+                          >
+                            <span className="material-symbols-rounded" style={{ fontSize: 18 }}>
+                              delete
+                            </span>
+                          </button>
                         </div>
                       </div>
-                    </div>
 
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                      <button
-                        type="button"
-                        className={`tag-chip ${rem.is_enabled ? 'selected' : ''}`}
-                        style={{ fontSize: 12, padding: '4px 10px' }}
-                        onClick={() =>
-                          void onSaveReminder({
-                            ...rem,
-                            is_enabled: !rem.is_enabled,
-                            updated_at: Date.now(),
-                            is_synced: false,
-                          })
-                        }
+                      {/* Day-of-week selector (1=Mon..7=Sun) + Smart Skip Toggle */}
+                      <div
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          flexWrap: 'wrap',
+                          gap: 8,
+                        }}
                       >
-                        {rem.is_enabled ? 'Enabled' : 'Disabled'}
-                      </button>
-                      <button
-                        type="button"
-                        className="m3-icon-btn"
-                        onClick={() => void onDeleteReminder(rem.id)}
-                        style={{ color: 'var(--md-sys-color-error)' }}
-                        title="Delete reminder"
-                      >
-                        <span className="material-symbols-rounded" style={{ fontSize: 18 }}>
-                          delete
-                        </span>
-                      </button>
+                        <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }} role="group" aria-label="Reminder days of week">
+                          {WEEKDAY_CHIPS.map((d) => {
+                            const active = remDays.includes(d.isoDay);
+                            return (
+                              <button
+                                key={d.isoDay}
+                                type="button"
+                                aria-label={d.full}
+                                aria-pressed={active}
+                                className={`tag-chip ${active ? 'selected' : ''}`}
+                                style={{ padding: '2px 8px', fontSize: 11, minWidth: 28, justifyContent: 'center' }}
+                                onClick={() => {
+                                  const nextDays = active
+                                    ? remDays.filter((x) => x !== d.isoDay)
+                                    : [...remDays, d.isoDay].sort((a, b) => a - b);
+                                  if (nextDays.length === 0) return;
+                                  void onSaveReminder({
+                                    ...rem,
+                                    days: nextDays,
+                                    updated_at: Date.now(),
+                                    is_synced: false,
+                                  });
+                                }}
+                              >
+                                {d.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                        <button
+                          type="button"
+                          aria-pressed={Boolean(rem.skip_if_logged)}
+                          className={`tag-chip ${rem.skip_if_logged ? 'selected' : ''}`}
+                          style={{ padding: '2px 9px', fontSize: 11 }}
+                          title="Automatically skip this reminder if today already has a mood entry"
+                          onClick={() =>
+                            void onSaveReminder({
+                              ...rem,
+                              skip_if_logged: !rem.skip_if_logged,
+                              updated_at: Date.now(),
+                              is_synced: false,
+                            })
+                          }
+                        >
+                          <span className="material-symbols-rounded" style={{ fontSize: 13 }}>
+                            {rem.skip_if_logged ? 'check_circle' : 'event_busy'}
+                          </span>
+                          Skip if logged
+                        </button>
+                      </div>
                     </div>
-                  </div>
-                ))
+                  );
+                })
               )}
             </div>
 
@@ -1068,6 +1345,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
                   <input
                     type="time"
+                    aria-label="New reminder time"
                     value={newReminderTime}
                     onChange={(e) => setNewReminderTime(e.target.value)}
                     className="m3-input"
@@ -1075,6 +1353,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   />
                   <input
                     type="text"
+                    aria-label="New reminder message"
                     value={newReminderMessage}
                     onChange={(e) => setNewReminderMessage(e.target.value)}
                     placeholder="Reminder message..."
@@ -1082,6 +1361,49 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     style={{ flex: 1, minWidth: 200 }}
                   />
                 </div>
+                <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', alignItems: 'center' }}>
+                  <span style={{ fontSize: 11.5, color: 'var(--md-sys-color-outline)', marginRight: 4 }}>Days:</span>
+                  {WEEKDAY_CHIPS.map((d) => {
+                    const active = newReminderDays.includes(d.isoDay);
+                    return (
+                      <button
+                        key={d.isoDay}
+                        type="button"
+                        aria-label={d.full}
+                        aria-pressed={active}
+                        className={`tag-chip ${active ? 'selected' : ''}`}
+                        style={{ padding: '2px 8px', fontSize: 11, minWidth: 28, justifyContent: 'center' }}
+                        onClick={() =>
+                          setNewReminderDays((prev) => {
+                            const next = prev.includes(d.isoDay)
+                              ? prev.filter((x) => x !== d.isoDay)
+                              : [...prev, d.isoDay].sort((a, b) => a - b);
+                            return next.length > 0 ? next : prev;
+                          })
+                        }
+                      >
+                        {d.label}
+                      </button>
+                    );
+                  })}
+                </div>
+                <label
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 8,
+                    fontSize: 12.5,
+                    color: 'var(--md-sys-color-on-surface-variant)',
+                    cursor: 'pointer',
+                  }}
+                >
+                  <input
+                    type="checkbox"
+                    checked={newReminderSkipIfLogged}
+                    onChange={(e) => setNewReminderSkipIfLogged(e.target.checked)}
+                  />
+                  Skip reminder if today is already logged
+                </label>
                 <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
                   <button
                     type="button"
@@ -1215,6 +1537,34 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   style={{ width: 160 }}
                 />
               )}
+              {(newCatType === 'counter' || newCatType === 'duration') && (
+                <>
+                  <input
+                    type="number"
+                    min="0"
+                    step="any"
+                    value={newCatGoalValue}
+                    onChange={(e) => setNewCatGoalValue(e.target.value)}
+                    placeholder={
+                      newCatType === 'duration' ? 'Goal (mins)' : 'Goal target (opt.)'
+                    }
+                    aria-label="Habit goal target"
+                    className="m3-input"
+                    style={{ width: 140 }}
+                  />
+                  <select
+                    value={newCatGoalPeriod}
+                    onChange={(e) => setNewCatGoalPeriod(e.target.value as GoalPeriod | '')}
+                    aria-label="Habit goal period"
+                    className="m3-select"
+                    style={{ width: 130 }}
+                  >
+                    <option value="">No Goal</option>
+                    <option value="daily">Per Day</option>
+                    <option value="weekly">Per Week</option>
+                  </select>
+                </>
+              )}
               <button
                 type="button"
                 className="m3-btn-tonal"
@@ -1321,6 +1671,28 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                                 Unit: {cat.unit}
                               </span>
                             )}
+                            {(cat.type === 'counter' || cat.type === 'duration') &&
+                              typeof cat.goal_value === 'number' &&
+                              cat.goal_value > 0 && (
+                                <span
+                                  style={{
+                                    padding: '2px 7px',
+                                    borderRadius: 6,
+                                    background: 'rgba(102, 187, 106, 0.16)',
+                                    color: '#81c784',
+                                    fontSize: 11,
+                                    fontWeight: 700,
+                                  }}
+                                >
+                                  Goal: {cat.goal_value}
+                                  {cat.type === 'duration'
+                                    ? 'm'
+                                    : cat.unit
+                                      ? ` ${cat.unit}`
+                                      : ''}{' '}
+                                  / {cat.goal_period === 'weekly' ? 'week' : 'day'}
+                                </span>
+                              )}
                           </div>
                         </div>
                       </div>
@@ -1417,6 +1789,36 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                             className="m3-input"
                             style={{ width: 170 }}
                           />
+                        )}
+                        {(cat.type === 'counter' || cat.type === 'duration') && (
+                          <>
+                            <input
+                              type="number"
+                              min="0"
+                              step="any"
+                              value={editingGoalValue}
+                              onChange={(e) => setEditingGoalValue(e.target.value)}
+                              placeholder={
+                                cat.type === 'duration' ? 'Goal (mins)' : 'Goal target'
+                              }
+                              aria-label="Edit habit goal target"
+                              className="m3-input"
+                              style={{ width: 130 }}
+                            />
+                            <select
+                              value={editingGoalPeriod}
+                              onChange={(e) =>
+                                setEditingGoalPeriod(e.target.value as GoalPeriod | '')
+                              }
+                              aria-label="Edit habit goal period"
+                              className="m3-select"
+                              style={{ width: 120 }}
+                            >
+                              <option value="">No Goal</option>
+                              <option value="daily">Per Day</option>
+                              <option value="weekly">Per Week</option>
+                            </select>
+                          </>
                         )}
                         <button
                           type="button"
@@ -1641,6 +2043,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 <input
                   type="password"
                   placeholder="Enter vault passphrase"
+                  aria-label="Vault passphrase"
                   value={vaultPass}
                   onChange={(e) => setVaultPass(e.target.value)}
                   className="m3-input"
@@ -1657,11 +2060,23 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   </span>
                   Unlock Vault
                 </button>
+                <label className="m3-btn-tonal" style={{ cursor: 'pointer', display: 'inline-flex' }}>
+                  <span className="material-symbols-rounded" style={{ fontSize: 17 }}>
+                    upload_file
+                  </span>
+                  Unlock with Recovery Kit
+                  <input
+                    type="file"
+                    accept="application/json,.json"
+                    style={{ display: 'none' }}
+                    onChange={(e) => void handleUnlockWithRecoveryKitFile(e)}
+                  />
+                </label>
                 <button
                   type="button"
                   className="m3-btn-outlined"
                   onClick={() => void handleDisableVault()}
-                  disabled={vaultBusy}
+                  disabled
                   title="Disabling requires unlocking first"
                 >
                   Disable Encryption
@@ -1670,34 +2085,83 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             )}
 
             {vaultStatus === 'unlocked' && (
-              <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
-                <p style={{ fontSize: 12.5, color: 'var(--md-sys-color-on-surface-variant)', margin: 0 }}>
-                  This browser auto-unlocks via its local device key.
-                </p>
-                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                  <button
-                    type="button"
-                    className="m3-btn-tonal"
-                    onClick={() => void downloadRecoveryKit('Recovery kit re-issued.')}
-                    disabled={vaultBusy}
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+                  <p style={{ fontSize: 12.5, color: 'var(--md-sys-color-on-surface-variant)', margin: 0 }}>
+                    This browser auto-unlocks via its local device key.
+                  </p>
+                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                    <button
+                      type="button"
+                      className="m3-btn-outlined"
+                      onClick={() => {
+                        E2eeService.lock();
+                        setVaultNotice('Vault locked on this browser.');
+                      }}
+                      disabled={vaultBusy}
+                    >
+                      <span className="material-symbols-rounded" style={{ fontSize: 17 }}>
+                        lock
+                      </span>
+                      Lock Vault
+                    </button>
+                    <button
+                      type="button"
+                      className="m3-btn-tonal"
+                      onClick={() => void downloadRecoveryKit('Recovery kit re-issued.')}
+                      disabled={vaultBusy}
+                    >
+                      <span className="material-symbols-rounded" style={{ fontSize: 17 }}>
+                        download
+                      </span>
+                      Download Recovery Kit
+                    </button>
+                    <button
+                      type="button"
+                      className="m3-btn-outlined"
+                      onClick={() => void handleDisableVault()}
+                      disabled={vaultBusy}
+                      style={{ color: 'var(--md-sys-color-error)' }}
+                    >
+                      <span className="material-symbols-rounded" style={{ fontSize: 17 }}>
+                        lock_open
+                      </span>
+                      Disable
+                    </button>
+                  </div>
+                </div>
+
+                {/* Configurable Inactivity Auto-Lock Timer */}
+                <div
+                  className="m3-surface-inset"
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    flexWrap: 'wrap',
+                    gap: 10,
+                    padding: '10px 14px',
+                  }}
+                >
+                  <div>
+                    <div style={{ fontSize: 13, fontWeight: 600 }}>Inactivity Auto-Lock Timer</div>
+                    <div style={{ fontSize: 11.5, color: 'var(--md-sys-color-outline)' }}>
+                      Automatically lock the E2EE vault after idle time.
+                    </div>
+                  </div>
+                  <select
+                    aria-label="Inactivity auto-lock timer"
+                    value={String(autoLockMinutes)}
+                    onChange={(e) => void handleUpdateAutoLock(parseInt(e.target.value, 10) || 0)}
+                    className="m3-select"
+                    style={{ width: 150 }}
                   >
-                    <span className="material-symbols-rounded" style={{ fontSize: 17 }}>
-                      download
-                    </span>
-                    Download Recovery Kit
-                  </button>
-                  <button
-                    type="button"
-                    className="m3-btn-outlined"
-                    onClick={() => void handleDisableVault()}
-                    disabled={vaultBusy}
-                    style={{ color: 'var(--md-sys-color-error)' }}
-                  >
-                    <span className="material-symbols-rounded" style={{ fontSize: 17 }}>
-                      lock_open
-                    </span>
-                    Disable
-                  </button>
+                    <option value="0">Never</option>
+                    <option value="5">5 minutes</option>
+                    <option value="15">15 minutes</option>
+                    <option value="30">30 minutes</option>
+                    <option value="60">60 minutes</option>
+                  </select>
                 </div>
               </div>
             )}
@@ -1971,6 +2435,200 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </div>
             )}
           </div>
+
+          {/* Active Sessions, Connected Providers & Account Deletion */}
+          <div className="m3-card" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+            <div className="m3-section-header" style={{ marginBottom: 0 }}>
+              <div>
+                <h3 className="m3-section-title">
+                  <span className="material-symbols-rounded" style={{ color: 'var(--md-sys-color-primary)', fontSize: 20 }}>
+                    devices
+                  </span>
+                  Sessions, Connected Providers &amp; Account
+                </h3>
+                <p className="m3-section-subtitle">
+                  Inspect active login sessions, manage linked OAuth providers, or permanently delete your account.
+                </p>
+              </div>
+              <button
+                type="button"
+                className="m3-btn-outlined"
+                disabled={accountSecurityBusy}
+                onClick={() => void handleRevokeAllSessions()}
+                style={{ color: 'var(--md-sys-color-error)' }}
+              >
+                <span className="material-symbols-rounded" style={{ fontSize: 17 }}>
+                  logout
+                </span>
+                Revoke All Sessions
+              </button>
+            </div>
+
+            {accountSecurityNotice && (
+              <div className="m3-banner m3-banner-info">
+                <span className="material-symbols-rounded" style={{ fontSize: 17 }}>info</span>
+                <span>{accountSecurityNotice}</span>
+              </div>
+            )}
+
+            {/* Active Sessions */}
+            <div>
+              <div className="m3-field-label">Active Sessions ({sessions.length})</div>
+              {sessions.length === 0 ? (
+                <div className="m3-surface-inset" style={{ fontSize: 12.5, color: 'var(--md-sys-color-outline)' }}>
+                  No active refresh sessions reported.
+                </div>
+              ) : (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  {sessions.map((s) => (
+                    <div
+                      key={s.id}
+                      className="m3-surface-inset"
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        flexWrap: 'wrap',
+                        gap: 8,
+                        padding: '8px 12px',
+                        fontSize: 12.5,
+                      }}
+                    >
+                      <div>
+                        <strong>{s.token_class || 'interactive'}</strong>
+                        {s.client_id && (
+                          <span style={{ marginLeft: 8, color: 'var(--md-sys-color-outline)' }}>
+                            client: {s.client_id}
+                          </span>
+                        )}
+                      </div>
+                      <span style={{ color: 'var(--md-sys-color-outline)', fontSize: 11.5 }}>
+                        Created {new Date(s.created_at).toLocaleDateString()} · Expires{' '}
+                        {new Date(s.expires_at).toLocaleDateString()}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Connected OAuth Providers */}
+            <div>
+              <div className="m3-field-label">Connected Providers ({providers.length})</div>
+              {providers.length === 0 ? (
+                <div className="m3-surface-inset" style={{ fontSize: 12.5, color: 'var(--md-sys-color-outline)' }}>
+                  No linked OAuth providers found.
+                </div>
+              ) : (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  {providers.map((p) => (
+                    <div
+                      key={p.provider}
+                      className="m3-surface-inset"
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        flexWrap: 'wrap',
+                        gap: 8,
+                        padding: '8px 12px',
+                      }}
+                    >
+                      <div style={{ fontSize: 13 }}>
+                        <strong style={{ textTransform: 'capitalize' }}>{p.provider}</strong>
+                        {(p.provider_username || p.provider_email) && (
+                          <span style={{ marginLeft: 8, color: 'var(--md-sys-color-on-surface-variant)' }}>
+                            {p.provider_username || p.provider_email}
+                          </span>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        className="m3-btn-outlined"
+                        disabled={accountSecurityBusy || providers.length <= 1}
+                        title={
+                          providers.length <= 1
+                            ? 'Cannot unlink your only sign-in provider'
+                            : `Unlink ${p.provider}`
+                        }
+                        onClick={() => void handleUnlinkProvider(p.provider)}
+                        style={{ padding: '4px 10px', fontSize: 12 }}
+                      >
+                        Unlink
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Danger Zone: Delete Account */}
+            <div style={{ paddingTop: 12, borderTop: '1px solid var(--md-sys-color-outline-variant)' }}>
+              {!showDeleteAccount ? (
+                <button
+                  type="button"
+                  className="m3-btn-outlined"
+                  onClick={() => setShowDeleteAccount(true)}
+                  style={{ color: 'var(--md-sys-color-error)', borderColor: 'var(--md-sys-color-error)' }}
+                >
+                  <span className="material-symbols-rounded" style={{ fontSize: 17 }}>
+                    delete_forever
+                  </span>
+                  Delete Account...
+                </button>
+              ) : (
+                <div
+                  className="m3-surface-inset"
+                  style={{
+                    border: '1px solid var(--md-sys-color-error)',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 10,
+                  }}
+                >
+                  <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--md-sys-color-error)' }}>
+                    Permanently Delete Account &amp; All Cloud Data
+                  </div>
+                  <p style={{ margin: 0, fontSize: 12.5, color: 'var(--md-sys-color-on-surface-variant)' }}>
+                    This permanently deletes your account, synced entries, photos, telemetry, and E2EE key slots. Type <code>DELETE</code> to confirm.
+                  </p>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
+                    <input
+                      type="text"
+                      value={deleteConfirmText}
+                      onChange={(e) => setDeleteConfirmText(e.target.value)}
+                      placeholder="Type DELETE"
+                      aria-label="Confirm account deletion by typing DELETE"
+                      className="m3-input"
+                      style={{ width: 180 }}
+                    />
+                    <button
+                      type="button"
+                      className="m3-btn-filled"
+                      disabled={accountSecurityBusy || deleteConfirmText.trim() !== 'DELETE'}
+                      onClick={() => void handleDeleteAccount()}
+                      style={{
+                        background: 'var(--md-sys-color-error)',
+                        color: 'var(--md-sys-color-on-error)',
+                      }}
+                    >
+                      Permanently Delete
+                    </button>
+                    <button
+                      type="button"
+                      className="m3-btn-outlined"
+                      onClick={() => {
+                        setShowDeleteAccount(false);
+                        setDeleteConfirmText('');
+                      }}
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
         </>
       )}
 
@@ -2062,7 +2720,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
           <span style={{ fontWeight: 700, fontSize: 13, color: 'var(--md-sys-color-on-surface)' }}>
-            Pawsitive Web v1.2.0
+            Pawsitive Web v1.3.0
           </span>
           <span style={{ fontSize: 12, color: 'var(--md-sys-color-outline)' }}>· Protocol v1</span>
         </div>

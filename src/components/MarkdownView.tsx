@@ -2,6 +2,19 @@ import React, { useMemo } from 'react';
 import DOMPurify from 'dompurify';
 import { marked } from 'marked';
 
+let linkHookRegistered = false;
+
+function ensureLinkSecurityHook(): void {
+  if (linkHookRegistered) return;
+  linkHookRegistered = true;
+  DOMPurify.addHook('afterSanitizeAttributes', (node) => {
+    if (node.tagName === 'A' && node.hasAttribute('href')) {
+      node.setAttribute('target', '_blank');
+      node.setAttribute('rel', 'noopener noreferrer');
+    }
+  });
+}
+
 interface MarkdownViewProps {
   content: string;
   className?: string;
@@ -16,6 +29,7 @@ export const MarkdownView: React.FC<MarkdownViewProps> = ({
   const html = useMemo(() => {
     if (!content.trim()) return '';
     try {
+      ensureLinkSecurityHook();
       const parsed = marked.parse(content, {
         async: false,
         breaks: true,
@@ -23,6 +37,7 @@ export const MarkdownView: React.FC<MarkdownViewProps> = ({
       }) as string;
       return DOMPurify.sanitize(parsed, {
         USE_PROFILES: { html: true },
+        ADD_ATTR: ['target', 'rel'],
       });
     } catch {
       return '';
