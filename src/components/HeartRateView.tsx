@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { AuthService } from '../services/authService';
+import type { ApiTokenInfo } from '../types/models';
 import { computeHrvMetrics, parseBleHeartRateMeasurementFull } from '../utils/hrv';
 import { parseSafeOverlayStyles } from '../utils/security';
 import {
@@ -75,7 +76,7 @@ interface WebBluetoothDevice {
   addEventListener(type: string, listener: () => void): void;
 }
 
-type TelemetrySubTab = 'monitor' | 'overlays';
+type TelemetrySubTab = 'monitor' | 'overlays' | 'integrations';
 
 const OVERLAY_PRESETS: {
   id: string;
@@ -175,7 +176,100 @@ const OVERLAY_FONT_FAMILIES = [
 ];
 
 export const HeartRateView: React.FC = () => {
-  const [activeSubTab, setActiveSubTab] = useState<TelemetrySubTab>('monitor');
+  const [activeSubTab, setActiveSubTab] = useState<TelemetrySubTab>(() => {
+    const param = new URLSearchParams(window.location.search).get('hrTab');
+    if (param === 'overlays' || param === 'integrations' || param === 'monitor') {
+      return param;
+    }
+    return 'monitor';
+  });
+
+  // Connected OAuth2 & Telemetry Integrations State
+  const [integrationTokens, setIntegrationTokens] = useState<ApiTokenInfo[]>([]);
+  const [loadingTokens, setLoadingTokens] = useState<boolean>(false);
+  const [revokingTokenId, setRevokingTokenId] = useState<string | null>(null);
+  const [deviceUserCode, setDeviceUserCode] = useState<string>('');
+  const [quickTokenName, setQuickTokenName] = useState<string>('External Telemetry Client');
+  const [mintingQuickToken, setMintingQuickToken] = useState<boolean>(false);
+  const [mintedQuickToken, setMintedQuickToken] = useState<string | null>(null);
+  const [integrationNotice, setIntegrationNotice] = useState<string | null>(null);
+
+  const loadIntegrationTokens = useCallback(async () => {
+    if (!AuthService.isAuthenticated()) return;
+    setLoadingTokens(true);
+    try {
+      const all = await AuthService.listApiTokens();
+      setIntegrationTokens(all.filter((t) => !t.is_revoked));
+    } catch {
+      // Ignore transient network errors
+    } finally {
+      setLoadingTokens(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (activeSubTab === 'integrations') {
+      void loadIntegrationTokens();
+    }
+  }, [activeSubTab, loadIntegrationTokens]);
+
+  const handleRevokeIntegrationToken = async (token: ApiTokenInfo) => {
+    setRevokingTokenId(token.id);
+    setIntegrationNotice(null);
+    try {
+      await AuthService.revokeApiToken(token.id);
+      setIntegrationTokens((prev) => prev.filter((t) => t.id !== token.id));
+      setIntegrationNotice(`Revoked "${token.name}" (${token.token_prefix}...).`);
+    } catch (err) {
+      setIntegrationNotice(
+        err instanceof Error ? err.message : 'Failed to revoke integration token.',
+      );
+    } finally {
+      setRevokingTokenId(null);
+    }
+  };
+
+  const handleMintQuickTelemetryToken = async () => {
+    const trimmed = quickTokenName.trim() || 'External Telemetry Client';
+    setMintingQuickToken(true);
+    setIntegrationNotice(null);
+    setMintedQuickToken(null);
+    try {
+      const created = await AuthService.createApiToken(
+        trimmed,
+        ['telemetry:read', 'data:heart_rate:read', 'data:statistics:read', 'profile:read'],
+        365,
+      );
+      if (created.raw_token) {
+        setMintedQuickToken(created.raw_token);
+      }
+      await loadIntegrationTokens();
+      setIntegrationNotice(`Created 1-year read-only token "${trimmed}". Copy it now — it is shown once.`);
+    } catch (err) {
+      setIntegrationNotice(
+        err instanceof Error ? err.message : 'Failed to generate telemetry token.',
+      );
+    } finally {
+      setMintingQuickToken(false);
+    }
+  };
+
+  const handleCopyPlainText = async (value: string, label: string) => {
+    try {
+      await navigator.clipboard.writeText(value);
+      setIntegrationNotice(`Copied ${label} to clipboard.`);
+    } catch {
+      setIntegrationNotice(`Copy failed — select and copy ${label} manually.`);
+    }
+  };
+
+  const handleOpenDeviceVerify = () => {
+    const cleaned = deviceUserCode.trim().toUpperCase();
+    const target = cleaned
+      ? `/oauth2/device?user_code=${encodeURIComponent(cleaned)}`
+      : '/oauth2/device';
+    window.open(target, '_blank', 'noopener,noreferrer');
+  };
 
   // Stream endpoint & token (managed in Settings -> Wearables, synced via storage/event)
   const [wsUrl, setWsUrl] = useState<string>(
@@ -1117,7 +1211,7 @@ export const HeartRateView: React.FC = () => {
         </div>
       </div>
 
-      {/* 2-Tab Segmented Bar: Live Monitor | OBS Overlays */}
+      {/* 3-Tab Segmented Bar: Live Monitor | OBS Overlays | Integrations */}
       <div className="subtab-bar-wrap">
         <div className="segmented-group" role="tablist" aria-label="Heart Rate sections">
           <button
@@ -1155,6 +1249,18 @@ export const HeartRateView: React.FC = () => {
                 {widgets.length}
               </span>
             )}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeSubTab === 'integrations'}
+            className={`segmented-btn ${activeSubTab === 'integrations' ? 'active' : ''}`}
+            onClick={() => setActiveSubTab('integrations')}
+          >
+            <span className="material-symbols-rounded" style={{ fontSize: 16 }}>
+              hub
+            </span>
+            Integrations
           </button>
         </div>
 
@@ -2358,6 +2464,348 @@ export const HeartRateView: React.FC = () => {
           </div>
         </>
       )}
+
+      {/* SUB-TAB 3: EXTERNAL INTEGRATIONS & OAUTH2 */}
+      {activeSubTab === 'integrations' && (() => {
+        const origin = window.location.origin;
+        const wsProto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+        const wsOrigin = `${wsProto}//${window.location.host}`;
+        const telemetryTokens = integrationTokens.filter(
+          (t) =>
+            t.name.startsWith('OAuth2') ||
+            t.name.startsWith('Device') ||
+            t.scopes.some(
+              (s) =>
+                s.startsWith('telemetry:') ||
+                s.startsWith('data:heart_rate:') ||
+                s.startsWith('data:statistics:') ||
+                s === '*',
+            ),
+        );
+        const endpoints = [
+          { label: 'WebSocket v1 (Live BPM)', value: `${wsOrigin}/api/v1/data/real_time` },
+          {
+            label: 'WebSocket v2 (Typed Stream)',
+            value: `${wsOrigin}/api/v2/data/real_time?types=heart_rate,battery_level,ingestion_pause`,
+          },
+          { label: 'Latest Heart Rate (REST)', value: `${origin}/api/v1/data/heart_rate/latest` },
+          { label: 'Heart Rate Statistics', value: `${origin}/api/v1/statistics?time_range=24h` },
+          { label: 'OAuth2 Authorize', value: `${origin}/oauth2/authorize` },
+          { label: 'OAuth2 Device Flow Init', value: `${origin}/oauth2/device_authorization` },
+          { label: 'OAuth2 Device Verify UI', value: `${origin}/oauth2/device` },
+        ];
+        return (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+            {integrationNotice && (
+              <div className="m3-banner m3-banner-success">
+                <span className="material-symbols-rounded" style={{ fontSize: 17 }}>
+                  info
+                </span>
+                <span>{integrationNotice}</span>
+              </div>
+            )}
+
+            {/* Quick Actions Row: Device Code Approval + Quick 1-Year Read-Only Token */}
+            <div
+              style={{
+                display: 'grid',
+                gridTemplateColumns: 'repeat(auto-fit, minmax(290px, 1fr))',
+                gap: 16,
+              }}
+            >
+              {/* RFC 8628 Device Flow Approval */}
+              <div className="m3-card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                <div className="m3-section-header" style={{ marginBottom: 0 }}>
+                  <div>
+                    <h3 className="m3-section-title" style={{ fontSize: 15 }}>
+                      <span
+                        className="material-symbols-rounded"
+                        style={{ color: 'var(--md-sys-color-primary)', fontSize: 18 }}
+                      >
+                        devices_other
+                      </span>
+                      Link Desktop App or Mod (Device Code)
+                    </h3>
+                    <p className="m3-section-subtitle">
+                      Enter the 8-character code displayed by an external app or mod to authorize
+                      live telemetry access via OAuth2 Device Flow.
+                    </p>
+                  </div>
+                </div>
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                  <input
+                    type="text"
+                    value={deviceUserCode}
+                    onChange={(e) => setDeviceUserCode(e.target.value)}
+                    placeholder="XXXX-XXXX"
+                    className="m3-input"
+                    style={{
+                      flex: 1,
+                      minWidth: 150,
+                      fontFamily: 'monospace',
+                      letterSpacing: 1.5,
+                      textTransform: 'uppercase',
+                    }}
+                  />
+                  <button
+                    type="button"
+                    className="m3-btn-filled"
+                    onClick={handleOpenDeviceVerify}
+                  >
+                    <span className="material-symbols-rounded" style={{ fontSize: 17 }}>
+                      verified_user
+                    </span>
+                    Verify Code
+                  </button>
+                </div>
+              </div>
+
+              {/* Manual 1-Year Read-Only Token Issuer */}
+              <div className="m3-card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                <div className="m3-section-header" style={{ marginBottom: 0 }}>
+                  <div>
+                    <h3 className="m3-section-title" style={{ fontSize: 15 }}>
+                      <span
+                        className="material-symbols-rounded"
+                        style={{ color: 'var(--md-sys-color-primary)', fontSize: 18 }}
+                      >
+                        vpn_key
+                      </span>
+                      Manual Telemetry Access Token
+                    </h3>
+                    <p className="m3-section-subtitle">
+                      Mint a 1-year read-only token (heart rate, statistics &amp; profile — zero
+                      diary access) for clients that accept a manual token.
+                    </p>
+                  </div>
+                </div>
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                  <input
+                    type="text"
+                    value={quickTokenName}
+                    onChange={(e) => setQuickTokenName(e.target.value)}
+                    placeholder="Client name (e.g. VRChat OSC)"
+                    className="m3-input"
+                    style={{ flex: 1, minWidth: 160 }}
+                  />
+                  <button
+                    type="button"
+                    className="m3-btn-tonal"
+                    disabled={mintingQuickToken}
+                    onClick={() => void handleMintQuickTelemetryToken()}
+                  >
+                    <span className="material-symbols-rounded" style={{ fontSize: 17 }}>
+                      add_circle
+                    </span>
+                    {mintingQuickToken ? 'Generating...' : 'Generate 1-Year Token'}
+                  </button>
+                </div>
+                {mintedQuickToken && (
+                  <div
+                    className="m3-surface-inset"
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: 10,
+                      borderColor: 'rgba(102, 187, 106, 0.45)',
+                    }}
+                  >
+                    <code
+                      style={{
+                        fontSize: 12,
+                        wordBreak: 'break-all',
+                        userSelect: 'all',
+                        color: '#81C784',
+                      }}
+                    >
+                      {mintedQuickToken}
+                    </code>
+                    <button
+                      type="button"
+                      className="m3-btn-filled"
+                      style={{ padding: '6px 12px', fontSize: 12, flexShrink: 0 }}
+                      onClick={() => void handleCopyPlainText(mintedQuickToken, 'access token')}
+                    >
+                      Copy
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Connected OAuth2 & Telemetry Tokens */}
+            <div className="m3-card">
+              <div className="m3-section-header" style={{ marginBottom: 12 }}>
+                <div>
+                  <h3 className="m3-section-title" style={{ fontSize: 15 }}>
+                    <span
+                      className="material-symbols-rounded"
+                      style={{ color: 'var(--md-sys-color-primary)', fontSize: 18 }}
+                    >
+                      extension
+                    </span>
+                    Authorized Telemetry Integrations ({telemetryTokens.length})
+                  </h3>
+                  <p className="m3-section-subtitle">
+                    Active OAuth2 clients and scoped telemetry tokens with live stream access.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  className="m3-btn-outlined"
+                  disabled={loadingTokens}
+                  onClick={() => void loadIntegrationTokens()}
+                  style={{ padding: '6px 12px', fontSize: 12 }}
+                >
+                  <span className="material-symbols-rounded" style={{ fontSize: 16 }}>
+                    refresh
+                  </span>
+                  {loadingTokens ? 'Refreshing...' : 'Refresh'}
+                </button>
+              </div>
+
+              {telemetryTokens.length === 0 ? (
+                <div
+                  className="m3-surface-inset"
+                  style={{
+                    borderStyle: 'dashed',
+                    color: 'var(--md-sys-color-on-surface-variant)',
+                    fontSize: 13,
+                    textAlign: 'center',
+                  }}
+                >
+                  No active OAuth2 or telemetry tokens yet. Authorize an external client or
+                  generate a token above.
+                </div>
+              ) : (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  {telemetryTokens.map((t) => (
+                    <div
+                      key={t.id}
+                      className="m3-surface-inset"
+                      style={{
+                        display: 'flex',
+                        flexWrap: 'wrap',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: 10,
+                        padding: '10px 14px',
+                      }}
+                    >
+                      <div style={{ minWidth: 0, flex: 1 }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                          <span style={{ fontWeight: 700, fontSize: 14 }}>{t.name}</span>
+                          <code style={{ fontSize: 11.5, color: 'var(--md-sys-color-outline)' }}>
+                            {t.token_prefix}…
+                          </code>
+                          {t.expires_at && (
+                            <span style={{ fontSize: 11.5, color: 'var(--md-sys-color-outline)' }}>
+                              Expires {new Date(t.expires_at).toLocaleDateString()}
+                            </span>
+                          )}
+                        </div>
+                        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 6 }}>
+                          {t.scopes.map((s) => (
+                            <span
+                              key={s}
+                              style={{
+                                fontSize: 11,
+                                fontFamily: 'monospace',
+                                padding: '2px 7px',
+                                borderRadius: 6,
+                                background: 'var(--md-sys-color-surface-container)',
+                                color: 'var(--md-sys-color-on-surface-variant)',
+                              }}
+                            >
+                              {s}
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        className="m3-btn-outlined"
+                        disabled={revokingTokenId === t.id}
+                        onClick={() => void handleRevokeIntegrationToken(t)}
+                        style={{
+                          padding: '6px 12px',
+                          fontSize: 12,
+                          color: 'var(--md-sys-color-error)',
+                          borderColor: 'rgba(239, 83, 80, 0.4)',
+                        }}
+                      >
+                        <span className="material-symbols-rounded" style={{ fontSize: 16 }}>
+                          block
+                        </span>
+                        {revokingTokenId === t.id ? 'Revoking...' : 'Revoke'}
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Standard Self-Hosted Telemetry Endpoints Reference */}
+            <div className="m3-card">
+              <div className="m3-section-header" style={{ marginBottom: 12 }}>
+                <div>
+                  <h3 className="m3-section-title" style={{ fontSize: 15 }}>
+                    <span
+                      className="material-symbols-rounded"
+                      style={{ color: 'var(--md-sys-color-primary)', fontSize: 18 }}
+                    >
+                      api
+                    </span>
+                    Self-Hosted Telemetry API Endpoints
+                  </h3>
+                  <p className="m3-section-subtitle">
+                    Wire-compatible OAuth2, REST, and WebSocket v1/v2 endpoints served by this
+                    instance.
+                  </p>
+                </div>
+              </div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                {endpoints.map((ep) => (
+                  <div
+                    key={ep.label}
+                    className="m3-surface-inset"
+                    style={{
+                      display: 'flex',
+                      flexWrap: 'wrap',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: 8,
+                      padding: '8px 12px',
+                    }}
+                  >
+                    <div style={{ minWidth: 0, flex: 1 }}>
+                      <div style={{ fontSize: 12, fontWeight: 700 }}>{ep.label}</div>
+                      <code
+                        style={{
+                          fontSize: 11.5,
+                          color: 'var(--md-sys-color-on-surface-variant)',
+                          wordBreak: 'break-all',
+                        }}
+                      >
+                        {ep.value}
+                      </code>
+                    </div>
+                    <button
+                      type="button"
+                      className="m3-btn-outlined"
+                      style={{ padding: '4px 10px', fontSize: 11.5 }}
+                      onClick={() => void handleCopyPlainText(ep.value, ep.label)}
+                    >
+                      Copy
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 };
