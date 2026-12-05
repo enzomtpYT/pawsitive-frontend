@@ -715,6 +715,22 @@ export const App: React.FC = () => {
     handleQuickLogMood,
   ]);
 
+  // If already authenticated and returning from an OAuth2 consent/device redirect, jump back immediately
+  useEffect(() => {
+    if (!user || isOAuthCallback) return;
+    const rawNext = new URLSearchParams(window.location.search).get('next');
+    if (
+      rawNext &&
+      rawNext.length <= 2048 &&
+      !rawNext.startsWith('//') &&
+      !rawNext.includes('\\') &&
+      (rawNext.startsWith('/oauth2/authorize') || rawNext.startsWith('/oauth2/device'))
+    ) {
+      sessionStorage.removeItem('pawsitive_post_auth_redirect');
+      window.location.replace(rawNext);
+    }
+  }, [user, isOAuthCallback]);
+
   // Locked Gate: require VoidAuth / token login before showing any dashboard screen
   if (!isReady) {
     return null;

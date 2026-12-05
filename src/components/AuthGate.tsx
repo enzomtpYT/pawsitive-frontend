@@ -6,6 +6,33 @@ import { UserProfile } from '../types/models';
 import { DEFAULT_PALETTES } from '../theme/palettes';
 import { MoodIcon } from './MoodIcon';
 
+const POST_AUTH_REDIRECT_KEY = 'pawsitive_post_auth_redirect';
+
+function hasControlChars(str: string): boolean {
+  for (let i = 0; i < str.length; i++) {
+    const code = str.charCodeAt(i);
+    if (code < 32 || code === 127) return true;
+  }
+  return false;
+}
+
+function sanitizePostAuthRedirect(raw: string | null): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (
+    trimmed.length > 2048 ||
+    trimmed.startsWith('//') ||
+    trimmed.includes('\\') ||
+    hasControlChars(trimmed)
+  ) {
+    return null;
+  }
+  if (trimmed.startsWith('/oauth2/authorize') || trimmed.startsWith('/oauth2/device')) {
+    return trimmed;
+  }
+  return null;
+}
+
 interface AuthGateProps {
   onAuthenticated: (user: UserProfile) => void;
 }
@@ -17,6 +44,16 @@ export const AuthGate: React.FC<AuthGateProps> = ({ onAuthenticated }) => {
   const [showAdvanced, setShowAdvanced] = useState<boolean>(false);
   const [patInput, setPatInput] = useState<string>('');
   const [serverUrl, setServerUrl] = useState<string>(AuthService.getBackendUrl());
+  const [pendingOAuthReturn, setPendingOAuthReturn] = useState<string | null>(() => {
+    const queryNext = sanitizePostAuthRedirect(
+      new URLSearchParams(window.location.search).get('next'),
+    );
+    if (queryNext) {
+      sessionStorage.setItem(POST_AUTH_REDIRECT_KEY, queryNext);
+      return queryNext;
+    }
+    return sanitizePostAuthRedirect(sessionStorage.getItem(POST_AUTH_REDIRECT_KEY));
+  });
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -36,6 +73,15 @@ export const AuthGate: React.FC<AuthGateProps> = ({ onAuthenticated }) => {
       (async () => {
         try {
           const authRes = await AuthService.handleOAuthCallback(code, state);
+          const returnTo = sanitizePostAuthRedirect(
+            sessionStorage.getItem(POST_AUTH_REDIRECT_KEY),
+          );
+          if (returnTo) {
+            sessionStorage.removeItem(POST_AUTH_REDIRECT_KEY);
+            setPendingOAuthReturn(null);
+            window.location.replace(returnTo);
+            return;
+          }
           window.history.replaceState({}, document.title, '/');
           setStatusText('Downloading your synced journal, categories & palettes...');
           await E2eeService.boot();
@@ -168,6 +214,33 @@ export const AuthGate: React.FC<AuthGateProps> = ({ onAuthenticated }) => {
             entries, and monitor live biometrics.
           </p>
         </div>
+
+        {pendingOAuthReturn && (
+          <div
+            style={{
+              padding: '12px 14px',
+              borderRadius: 12,
+              background: 'rgba(20, 184, 166, 0.14)',
+              border: '1px solid rgba(20, 184, 166, 0.35)',
+              color: 'var(--md-sys-color-on-surface)',
+              fontSize: 13,
+              lineHeight: 1.45,
+              display: 'flex',
+              alignItems: 'center',
+              gap: 10,
+            }}
+          >
+            <span
+              className="material-symbols-rounded"
+              style={{ color: 'var(--md-sys-color-primary)', fontSize: 20 }}
+            >
+              hub
+            </span>
+            <span>
+              Sign in with your Pawsitive account to finish authorizing your telemetry integration.
+            </span>
+          </div>
+        )}
 
         {loading && (
           <div
