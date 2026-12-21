@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="paw" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#34D399"/><stop offset="100%" stop-color="#14B8A6"/>
+    </linearGradient>
+    <mask id="cut">
+      <rect width="512" height="512" fill="white"/>
+      <path d="M216 318c11 19 24 27 40 27s29-8 40-27" fill="none" stroke="black" stroke-width="17" stroke-linecap="round"/>
+    </mask>
+  </defs>
+  <g transform="rotate(-8 256 264) translate(0 8)" fill="url(#paw)">
+    <ellipse cx="148" cy="210" rx="35" ry="45" transform="rotate(-22 148 210)"/>
+    <ellipse cx="216" cy="146" rx="35" ry="46" transform="rotate(-8 216 146)"/>
+    <ellipse cx="296" cy="146" rx="35" ry="46" transform="rotate(8 296 146)"/>
+    <ellipse cx="364" cy="210" rx="35" ry="45" transform="rotate(22 364 210)"/>
+    <path d="M256 226c-52 0-104 48-104 102 0 40 28 66 62 66 17 0 30-8 42-8s25 8 42 8c34 0 62-26 62-66 0-54-52-102-104-102z" mask="url(#cut)"/>
+  </g>
+</svg>
