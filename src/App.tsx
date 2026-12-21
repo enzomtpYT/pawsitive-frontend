@@ -774,7 +774,9 @@ export const App: React.FC = () => {
       {/* Desktop Navigation Drawer / Tablet Navigation Rail */}
       <aside className="m3-nav-sidebar">
         <div className="m3-brand-header">
-          <div className="m3-brand-logo">P</div>
+          <div className="m3-brand-logo">
+            <img src="/logo.svg" alt="Pawsitive" style={{ width: '100%', height: '100%', objectFit: 'contain' }} />
+          </div>
           <div className="m3-brand-text">
             <div className="m3-brand-title">Pawsitive</div>
             <div className="m3-brand-subtitle">Mood & Biometrics</div>
