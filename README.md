@@ -10,6 +10,9 @@
 
 > High-performance, local-first Material Design 3 web client for **Pawsitive**, featuring complete feature parity with the Android mobile app, locked VoidAuth OIDC authentication, Last-Write-Wins (LWW) delta synchronization with the FastAPI backend, Zero-Knowledge End-to-End Encryption (E2EE), and real-time wearable heart-rate monitoring.
 
+> [!WARNING]
+> **AI-Generated ("Vibecoded") Software:** This project has been heavily vibecoded with AI assistance. It has **not** undergone a formal security audit and may contain bugs, architectural flaws, or security vulnerabilities. Use at your own risk and review the code before relying on it in production or with sensitive data.
+
 ---
 
 ## Table of Contents
