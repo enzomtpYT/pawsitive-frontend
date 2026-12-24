@@ -17,7 +17,7 @@ import { E2eeService } from './e2eeService';
 
 /** Margin (ms) rewound past the oldest blocked encrypted row when the vault is locked. */
 const SYNC_CURSOR_MARGIN = 70_000;
-const CLIENT_VERSION = '1.3.0';
+const CLIENT_VERSION = '1.3.1';
 const EXPECTED_PROTOCOL_VERSION = 1;
 const MAX_BACKUP_BYTES = 25 * 1024 * 1024;
 const MAX_PHOTO_BYTES = 10 * 1024 * 1024;

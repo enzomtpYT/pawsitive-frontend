@@ -2799,7 +2799,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
           <span style={{ fontWeight: 700, fontSize: 13, color: 'var(--md-sys-color-on-surface)' }}>
-            {t('set.footer.appVersion', { version: '1.3.0' })}
+            {t('set.footer.appVersion', { version: '1.3.1' })}
           </span>
           <span style={{ fontSize: 12, color: 'var(--md-sys-color-outline)' }}>
             {t('set.footer.protocol', { version: 1 })}
