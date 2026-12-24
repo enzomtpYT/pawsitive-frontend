@@ -1,12 +1,18 @@
+import type { TFunction } from 'i18next';
 import { MoodPalette } from '../types/models';
 
-export const MOOD_LABELS: Record<number, string> = {
+const MOOD_LABELS: Record<number, string> = {
   1: 'Very Bad',
   2: 'Bad',
   3: 'Neutral',
   4: 'Good',
   5: 'Very Good',
 };
+
+export function getMoodLabel(score: number, t: TFunction): string {
+  const safe = Math.max(1, Math.min(5, Math.round(score || 3)));
+  return t(`ui.mood.${safe}`, MOOD_LABELS[safe]);
+}
 
 export function argbToHex(argb: number): string {
   const rgb = argb & 0xffffff;

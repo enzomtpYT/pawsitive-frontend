@@ -1,5 +1,6 @@
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { format } from 'date-fns';
+import { useTranslation } from 'react-i18next';
 
 import {
   DayEntry,
@@ -50,19 +51,22 @@ const VaultUnlockModal = lazy(() =>
   import('./components/VaultUnlockModal').then((m) => ({ default: m.VaultUnlockModal })),
 );
 
-const TabLoadingFallback: React.FC<{ label?: string }> = ({ label = 'Loading...' }) => (
-  <div
-    className="m3-card"
-    style={{
-      padding: 24,
-      textAlign: 'center',
-      fontSize: 13,
-      color: 'var(--md-sys-color-on-surface-variant)',
-    }}
-  >
-    {label}
-  </div>
-);
+const TabLoadingFallback: React.FC<{ label?: string }> = ({ label }) => {
+  const { t } = useTranslation();
+  return (
+    <div
+      className="m3-card"
+      style={{
+        padding: 24,
+        textAlign: 'center',
+        fontSize: 13,
+        color: 'var(--md-sys-color-on-surface-variant)',
+      }}
+    >
+      {label ?? t('ui.app.loading')}
+    </div>
+  );
+};
 
 function shiftIsoDate(dateStr: string, deltaDays: number): string {
   const [y, m, d] = dateStr.split('-').map(Number);
@@ -71,6 +75,7 @@ function shiftIsoDate(dateStr: string, deltaDays: number): string {
 }
 
 export const App: React.FC = () => {
+  const { t } = useTranslation();
   const pathname = window.location.pathname;
   const widgetMatch = pathname.startsWith('/widget/view/')
     ? pathname.replace(/^\/widget\/view\//, '').split('/')[0]
@@ -141,7 +146,7 @@ export const App: React.FC = () => {
     sessionStorage.removeItem('pawsitive_vault_dismissed');
     await handleTriggerSync(true);
     await reloadLocalState();
-    showToast('Vault unlocked! All entries synchronized.');
+    showToast(t('ui.app.toastVaultUnlocked'));
   };
 
   const showToast = useCallback((msg: string) => {
@@ -281,7 +286,7 @@ export const App: React.FC = () => {
       if (timeoutId !== null) window.clearTimeout(timeoutId);
       timeoutId = window.setTimeout(() => {
         E2eeService.lock();
-        showToast('Vault auto-locked after inactivity.');
+        showToast(t('ui.app.toastVaultAutoLocked'));
       }, idleMinutes * 60_000);
     };
     resetTimer();
@@ -356,7 +361,7 @@ export const App: React.FC = () => {
         if (res.ranSync && res.status?.success) {
           await reloadLocalState();
           if (res.status.pushedEntries > 0 || res.status.pulledEntries > 0) {
-            showToast('Cloud sync complete: entries updated');
+            showToast(t('ui.app.toastSyncComplete'));
           }
         }
       } finally {
@@ -405,7 +410,7 @@ export const App: React.FC = () => {
       const res = await SyncService.syncAll(forceFull);
       await reloadLocalState();
       if (res && (res.pushedEntries > 0 || res.pulledEntries > 0)) {
-        showToast('Cloud sync complete: entries updated');
+        showToast(t('ui.app.toastSyncComplete'));
       }
     } finally {
       setSyncing(false);
@@ -587,10 +592,10 @@ export const App: React.FC = () => {
       };
       await LocalDatabase.saveEntry(updated);
       await reloadLocalState();
-      showToast(`Logged mood ${score}/5 for ${selectedDate}`);
+      showToast(t('ui.app.toastLoggedMood', { score, date: selectedDate }));
       void handleTriggerSync(false);
     },
-    [vaultStatus, entries, selectedDate, activePalette.id, reloadLocalState, showToast],
+    [vaultStatus, entries, selectedDate, activePalette.id, reloadLocalState, showToast, t],
   );
 
   const handleBulkTagEntries = useCallback(
@@ -602,10 +607,10 @@ export const App: React.FC = () => {
         await LocalDatabase.saveEntry({ ...existing, tags: nextTags });
       }
       await reloadLocalState();
-      showToast(`Added #${tagName} to ${dates.length} entries`);
+      showToast(t('ui.app.toastAddedTag', { tag: tagName, count: dates.length }));
       void handleTriggerSync(false);
     },
-    [reloadLocalState, showToast],
+    [reloadLocalState, showToast, t],
   );
 
   const handleBulkDeleteEntries = useCallback(
@@ -614,10 +619,10 @@ export const App: React.FC = () => {
         await LocalDatabase.softDeleteEntry(d);
       }
       await reloadLocalState();
-      showToast(`Deleted ${dates.length} entries`);
+      showToast(t('ui.app.toastDeletedEntries', { count: dates.length }));
       void handleTriggerSync(false);
     },
-    [reloadLocalState, showToast],
+    [reloadLocalState, showToast, t],
   );
 
   const handleApplyStarterTemplate = useCallback(
@@ -625,16 +630,16 @@ export const App: React.FC = () => {
       for (const c of cats) {
         await LocalDatabase.saveCategory(c);
       }
-      for (const t of newTags) {
-        await LocalDatabase.saveTag(t);
+      for (const newTag of newTags) {
+        await LocalDatabase.saveTag(newTag);
       }
       localStorage.setItem('pawsitive_onboarding_dismissed', 'true');
       setOnboardingDismissed(true);
       await reloadLocalState();
-      showToast('Starter template added!');
+      showToast(t('ui.app.toastStarterAdded'));
       void handleTriggerSync(false);
     },
-    [reloadLocalState, showToast],
+    [reloadLocalState, showToast, t],
   );
 
   const handleStatsRouteChange = useCallback((subTab: StatsSubTab, range: StatsTimeRange) => {
@@ -751,11 +756,11 @@ export const App: React.FC = () => {
   }
 
   const navItems: { id: NavTab; label: string; icon: string }[] = [
-    { id: 'calendar', label: 'Calendar', icon: 'calendar_month' },
-    { id: 'diary', label: 'Diary', icon: 'menu_book' },
-    { id: 'stats', label: 'Statistics', icon: 'monitoring' },
-    { id: 'heart_rate', label: 'Heart Rate', icon: 'favorite' },
-    { id: 'settings', label: 'Settings', icon: 'tune' },
+    { id: 'calendar', label: t('nav.calendar'), icon: 'calendar_month' },
+    { id: 'diary', label: t('nav.diary'), icon: 'menu_book' },
+    { id: 'stats', label: t('nav.stats'), icon: 'monitoring' },
+    { id: 'heart_rate', label: t('nav.heartRate'), icon: 'favorite' },
+    { id: 'settings', label: t('nav.settings'), icon: 'tune' },
   ];
 
   const isVaultLocked = vaultStatus === 'locked';
@@ -778,8 +783,8 @@ export const App: React.FC = () => {
             <img src="/logo.svg" alt="Pawsitive" style={{ width: '100%', height: '100%', objectFit: 'contain' }} />
           </div>
           <div className="m3-brand-text">
-            <div className="m3-brand-title">Pawsitive</div>
-            <div className="m3-brand-subtitle">Mood & Biometrics</div>
+            <div className="m3-brand-title">{t('appTitle')}</div>
+            <div className="m3-brand-subtitle">{t('ui.app.brandSubtitle')}</div>
           </div>
         </div>
 
@@ -840,7 +845,7 @@ export const App: React.FC = () => {
                   : 'var(--md-sys-color-on-surface-variant)',
               }}
             >
-              {syncing ? 'Syncing delta...' : 'Cloud Synced'}
+              {syncing ? t('ui.app.syncingDelta') : t('ui.app.cloudSynced')}
             </div>
           </div>
 
@@ -849,8 +854,8 @@ export const App: React.FC = () => {
               type="button"
               className="m3-icon-btn"
               onClick={() => setShowCommandPalette(true)}
-              title="Command Palette (Ctrl/Cmd+K)"
-              aria-label="Open command palette"
+              title={t('ui.app.commandPaletteTitle')}
+              aria-label={t('ui.app.commandPaletteAria')}
             >
               <span className="material-symbols-rounded">search</span>
             </button>
@@ -858,8 +863,8 @@ export const App: React.FC = () => {
               type="button"
               className="m3-icon-btn"
               onClick={() => handleTriggerSync(false)}
-              title="Sync with Backend"
-              aria-label="Sync with backend"
+              title={t('ui.app.syncWithBackendTitle')}
+              aria-label={t('ui.app.syncWithBackendAria')}
               disabled={syncing}
             >
               <span className={`material-symbols-rounded ${syncing ? 'spin-anim' : ''}`}>
@@ -870,8 +875,8 @@ export const App: React.FC = () => {
               type="button"
               className="m3-icon-btn"
               onClick={handleInitiateLogout}
-              title="Sign Out"
-              aria-label="Sign out"
+              title={t('ui.app.signOutTitle')}
+              aria-label={t('ui.app.signOutAria')}
             >
               <span className="material-symbols-rounded">logout</span>
             </button>
@@ -885,7 +890,7 @@ export const App: React.FC = () => {
           <div className="app-main-container">
             {syncing && (
               <div style={{ marginBottom: 12 }}>
-                <div className="m3-linear-progress" role="progressbar" aria-label="Syncing" />
+                <div className="m3-linear-progress" role="progressbar" aria-label={t('ui.app.syncingAria')} />
               </div>
             )}
 
@@ -913,7 +918,7 @@ export const App: React.FC = () => {
                   </span>
                   <div>
                     <div style={{ fontWeight: 700, fontSize: 13.5 }}>
-                      End-to-End Encryption is active on this account
+                      {t('ui.app.e2eeActiveTitle')}
                     </div>
                     <div
                       style={{
@@ -921,7 +926,7 @@ export const App: React.FC = () => {
                         color: 'var(--md-sys-color-on-surface-variant)',
                       }}
                     >
-                      Your journal is locked on this browser. Unlock with your passphrase to decrypt and view all entries.
+                      {t('ui.app.e2eeActiveSubtitle')}
                     </div>
                   </div>
                 </div>
@@ -931,7 +936,7 @@ export const App: React.FC = () => {
                   onClick={() => setShowUnlockModal(true)}
                   style={{ fontSize: 13, padding: '6px 14px' }}
                 >
-                  Unlock Vault
+                  {t('ui.app.unlockVault')}
                 </button>
               </div>
             )}
@@ -961,7 +966,7 @@ export const App: React.FC = () => {
             )}
 
             {activeTab === 'diary' && (
-              <Suspense fallback={<TabLoadingFallback label="Loading diary..." />}>
+              <Suspense fallback={<TabLoadingFallback label={t('ui.app.loadingDiary')} />}>
                 <DiaryView
                   entries={visibleEntries}
                   palette={activePalette}
@@ -975,7 +980,7 @@ export const App: React.FC = () => {
             )}
 
             {activeTab === 'stats' && (
-              <Suspense fallback={<TabLoadingFallback label="Loading analytics studio..." />}>
+              <Suspense fallback={<TabLoadingFallback label={t('ui.app.loadingStats')} />}>
                 <StatsView
                   entries={visibleEntries}
                   palette={activePalette}
@@ -990,13 +995,13 @@ export const App: React.FC = () => {
             )}
 
             {activeTab === 'heart_rate' && (
-              <Suspense fallback={<TabLoadingFallback label="Loading heart rate studio..." />}>
+              <Suspense fallback={<TabLoadingFallback label={t('ui.app.loadingHeartRate')} />}>
                 <HeartRateView />
               </Suspense>
             )}
 
             {activeTab === 'settings' && (
-              <Suspense fallback={<TabLoadingFallback label="Loading settings..." />}>
+              <Suspense fallback={<TabLoadingFallback label={t('ui.app.loadingSettings')} />}>
                 <SettingsView
                 user={user}
                 settings={settings}
@@ -1128,7 +1133,7 @@ export const App: React.FC = () => {
             ref={logoutDialogRef}
             role="dialog"
             aria-modal="true"
-            aria-label={hasUnsyncedOnLogout ? 'Unsynced Data Warning' : 'Sign Out'}
+            aria-label={hasUnsyncedOnLogout ? t('ui.app.unsyncedWarningTitle') : t('ui.app.signOutTitle')}
             tabIndex={-1}
             className="m3-card-elevated"
             style={{
@@ -1151,7 +1156,7 @@ export const App: React.FC = () => {
                 {hasUnsyncedOnLogout ? 'warning' : 'logout'}
               </span>
               <h3 style={{ margin: 0, fontSize: 18, fontWeight: 700 }}>
-                {hasUnsyncedOnLogout ? 'Unsynced Data Warning' : 'Sign Out'}
+                {hasUnsyncedOnLogout ? t('ui.app.unsyncedWarningTitle') : t('ui.app.signOutTitle')}
               </h3>
             </div>
             {hasUnsyncedOnLogout ? (
@@ -1163,7 +1168,7 @@ export const App: React.FC = () => {
                   lineHeight: 1.5,
                 }}
               >
-                You have unsynced changes in your entries or settings that have not yet uploaded to the cloud. Signing out now will permanently erase your local unsynced changes!
+                {t('ui.app.unsyncedWarningBody')}
               </p>
             ) : (
               <p
@@ -1174,7 +1179,7 @@ export const App: React.FC = () => {
                   lineHeight: 1.5,
                 }}
               >
-                Are you sure you want to sign out? Your session will end and local cached data on this browser will be cleared.
+                {t('ui.app.signOutConfirmBody')}
               </p>
             )}
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, flexWrap: 'wrap' }}>
@@ -1183,7 +1188,7 @@ export const App: React.FC = () => {
                 className="m3-btn-outlined"
                 onClick={() => setShowLogoutConfirm(false)}
               >
-                Cancel
+                {t('common.cancel')}
               </button>
               {hasUnsyncedOnLogout && (
                 <button
@@ -1199,7 +1204,7 @@ export const App: React.FC = () => {
                     await handleLogout();
                   }}
                 >
-                  Sync & Sign Out
+                  {t('ui.app.syncAndSignOut')}
                 </button>
               )}
               <button
@@ -1214,7 +1219,7 @@ export const App: React.FC = () => {
                   await handleLogout();
                 }}
               >
-                {hasUnsyncedOnLogout ? 'Discard & Sign Out' : 'Sign Out'}
+                {hasUnsyncedOnLogout ? t('ui.app.discardAndSignOut') : t('ui.app.signOutTitle')}
               </button>
             </div>
           </div>
@@ -1233,7 +1238,7 @@ export const App: React.FC = () => {
         onQuickLogMood={(s) => void handleQuickLogMood(s)}
         onLockVault={() => {
           E2eeService.lock();
-          showToast('Vault locked on this browser.');
+          showToast(t('ui.app.toastVaultLocked'));
         }}
         onSwitchTheme={(mode, isAmoled) =>
           void handleUpdateSettings({ theme_mode: mode, is_amoled: isAmoled })

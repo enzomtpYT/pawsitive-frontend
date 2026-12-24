@@ -1,7 +1,8 @@
 import React, { useMemo, useState } from 'react';
 import { format } from 'date-fns';
+import { useTranslation } from 'react-i18next';
 import { DayEntry, MoodPalette } from '../types/models';
-import { getMoodColorHex, MOOD_LABELS } from '../theme/palettes';
+import { getMoodColorHex, getMoodLabel } from '../theme/palettes';
 import { isDisplayablePhotoRef, usePhotoUrl } from '../utils/photoResolver';
 import { findOnThisDayMemories } from '../utils/statsAnalytics';
 import { MoodIcon } from './MoodIcon';
@@ -64,6 +65,7 @@ export const OnThisDayCard: React.FC<OnThisDayCardProps> = ({
   todayStr,
   onSelectDate,
 }) => {
+  const { t } = useTranslation();
   const effectiveToday = todayStr || format(new Date(), 'yyyy-MM-dd');
   const memories = useMemo(
     () => findOnThisDayMemories(entries, effectiveToday),
@@ -74,7 +76,7 @@ export const OnThisDayCard: React.FC<OnThisDayCardProps> = ({
 
   return (
     <section
-      aria-label="On This Day memories"
+      aria-label={t('ui.onThisDay.ariaLabel')}
       className="m3-card"
       style={{
         padding: '14px 16px',
@@ -93,9 +95,9 @@ export const OnThisDayCard: React.FC<OnThisDayCardProps> = ({
             history_edu
           </span>
           <div>
-            <h3 style={{ margin: 0, fontSize: 15, fontWeight: 700 }}>On This Day</h3>
+            <h3 style={{ margin: 0, fontSize: 15, fontWeight: 700 }}>{t('ui.onThisDay.title')}</h3>
             <div style={{ fontSize: 11.5, color: 'var(--md-sys-color-on-surface-variant)' }}>
-              {memories.length} flashback{memories.length === 1 ? '' : 's'} from previous years
+              {t('ui.onThisDay.flashbackCount', { count: memories.length })}
             </div>
           </div>
         </div>
@@ -108,7 +110,7 @@ export const OnThisDayCard: React.FC<OnThisDayCardProps> = ({
             .filter((img) => isDisplayablePhotoRef(img))
             .slice(0, 3);
           const snippet = (entry.notes || '').replace(/\s+/g, ' ').trim();
-          const yearLabel = yearsAgo === 1 ? '1 year ago' : `${yearsAgo} years ago`;
+          const yearLabel = t('ui.onThisDay.yearsAgo', { count: yearsAgo });
 
           return (
             <button
@@ -143,7 +145,7 @@ export const OnThisDayCard: React.FC<OnThisDayCardProps> = ({
                   </span>
                   <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 12, fontWeight: 700 }}>
                     <MoodIcon score={entry.score} palette={palette} size={16} withBadge />
-                    {MOOD_LABELS[entry.score] || `${entry.score}/5`}
+                    {getMoodLabel(entry.score, t) || `${entry.score}/5`}
                   </span>
                 </div>
 
@@ -185,7 +187,7 @@ export const OnThisDayCard: React.FC<OnThisDayCardProps> = ({
                     <FlashbackPhotoThumb
                       key={idx}
                       img={img}
-                      alt={`Memory from ${entry.date}`}
+                      alt={t('ui.onThisDay.memoryAlt', { date: entry.date })}
                     />
                   ))}
                 </div>

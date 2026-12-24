@@ -1,8 +1,10 @@
 import React, { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { DayEntry, MoodPalette, TagCategory } from '../types/models';
 import { MarkdownView } from './MarkdownView';
 import { OnThisDayCard } from './OnThisDayCard';
-import { getContrastTextColor, getMoodColorHex, MOOD_LABELS } from '../theme/palettes';
+import { getContrastTextColor, getMoodColorHex, getMoodLabel } from '../theme/palettes';
+import { getLocalizedCategoryName } from '../utils/categoryI18n';
 import { isDisplayablePhotoRef, usePhotoUrl } from '../utils/photoResolver';
 import { formatHabitValue, triggerFileDownload } from '../utils/statsAnalytics';
 
@@ -75,6 +77,7 @@ export const DiaryView: React.FC<DiaryViewProps> = ({
   onBulkTag,
   onBulkDelete,
 }) => {
+  const { t } = useTranslation();
   const [searchQuery, setSearchQuery] = useState('');
   const deferredSearchQuery = useDeferredValue(searchQuery);
   const [filterScore, setFilterScore] = useState<number | null>(null);
@@ -217,7 +220,7 @@ export const DiaryView: React.FC<DiaryViewProps> = ({
     if (selectedDates.size === 0 || !onBulkDelete) return;
     if (
       !window.confirm(
-        `Delete ${selectedDates.size} selected journal ${selectedDates.size === 1 ? 'entry' : 'entries'}?`,
+        t('ui.diary.confirmBulkDelete', { count: selectedDates.size }),
       )
     ) {
       return;
@@ -268,8 +271,8 @@ export const DiaryView: React.FC<DiaryViewProps> = ({
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search notes, tags, or dates... (/)"
-              aria-label="Search diary entries"
+              placeholder={t('ui.diary.searchPlaceholder')}
+              aria-label={t('ui.diary.searchAria')}
               style={{
                 flex: 1,
                 background: 'transparent',
@@ -284,7 +287,7 @@ export const DiaryView: React.FC<DiaryViewProps> = ({
                 type="button"
                 className="m3-icon-btn"
                 onClick={() => setSearchQuery('')}
-                aria-label="Clear search"
+                aria-label={t('ui.diary.clearSearch')}
                 style={{ width: 28, height: 28 }}
               >
                 <span className="material-symbols-rounded" style={{ fontSize: 18 }}>
@@ -303,17 +306,17 @@ export const DiaryView: React.FC<DiaryViewProps> = ({
             <span className="material-symbols-rounded" style={{ fontSize: 17 }}>
               checklist
             </span>
-            {bulkMode ? 'Done Selecting' : 'Select'}
+            {bulkMode ? t('ui.diary.doneSelecting') : t('ui.diary.select')}
           </button>
         </div>
 
         {/* Date Range Filter */}
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
           <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--md-sys-color-on-surface-variant)' }}>
-            From
+            {t('ui.diary.from')}
             <input
               type="date"
-              aria-label="Filter from date"
+              aria-label={t('ui.diary.filterFromDate')}
               value={fromDate}
               onChange={(e) => setFromDate(e.target.value)}
               className="m3-input"
@@ -321,10 +324,10 @@ export const DiaryView: React.FC<DiaryViewProps> = ({
             />
           </label>
           <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--md-sys-color-on-surface-variant)' }}>
-            To
+            {t('ui.diary.to')}
             <input
               type="date"
-              aria-label="Filter to date"
+              aria-label={t('ui.diary.filterToDate')}
               value={toDate}
               onChange={(e) => setToDate(e.target.value)}
               className="m3-input"
@@ -341,7 +344,7 @@ export const DiaryView: React.FC<DiaryViewProps> = ({
                 setToDate('');
               }}
             >
-              Clear Dates
+              {t('ui.diary.clearDates')}
             </button>
           )}
         </div>
@@ -360,7 +363,7 @@ export const DiaryView: React.FC<DiaryViewProps> = ({
             className={`tag-chip ${filterScore === null ? 'selected' : ''}`}
             onClick={() => setFilterScore(null)}
           >
-            All Moods
+            {t('ui.diary.allMoods')}
           </button>
           {[5, 4, 3, 2, 1].map((s) => (
             <button
@@ -378,7 +381,7 @@ export const DiaryView: React.FC<DiaryViewProps> = ({
                   display: 'inline-block',
                 }}
               />
-              {MOOD_LABELS[s]}
+              {getMoodLabel(s, t)}
             </button>
           ))}
         </div>
@@ -391,8 +394,8 @@ export const DiaryView: React.FC<DiaryViewProps> = ({
                 type="text"
                 value={tagSearch}
                 onChange={(e) => setTagSearch(e.target.value)}
-                placeholder={`Filter ${allTags.length} tags & emotions...`}
-                aria-label="Filter tag chips"
+                placeholder={t('ui.diary.filterTagsPlaceholder', { count: allTags.length })}
+                aria-label={t('ui.diary.filterTagsAria')}
                 className="m3-input"
                 style={{ maxWidth: 260, padding: '5px 10px', fontSize: 12 }}
               />
@@ -442,11 +445,11 @@ export const DiaryView: React.FC<DiaryViewProps> = ({
                 onClick={handleSelectAllFiltered}
               >
                 {selectedDates.size === sortedEntries.length && sortedEntries.length > 0
-                  ? 'Deselect All'
-                  : `Select All (${sortedEntries.length})`}
+                  ? t('ui.diary.deselectAll')
+                  : t('ui.diary.selectAll', { count: sortedEntries.length })}
               </button>
               <span style={{ fontSize: 12.5, fontWeight: 600 }}>
-                {selectedDates.size} selected
+                {t('ui.diary.selectedCount', { count: selectedDates.size })}
               </span>
             </div>
 
@@ -457,8 +460,8 @@ export const DiaryView: React.FC<DiaryViewProps> = ({
                     type="text"
                     value={bulkTagInput}
                     onChange={(e) => setBulkTagInput(e.target.value)}
-                    placeholder="Tag to add..."
-                    aria-label="Bulk tag name"
+                    placeholder={t('ui.diary.bulkTagPlaceholder')}
+                    aria-label={t('ui.diary.bulkTagAria')}
                     className="m3-input"
                     style={{ width: 140, padding: '5px 8px', fontSize: 12 }}
                   />
@@ -469,7 +472,7 @@ export const DiaryView: React.FC<DiaryViewProps> = ({
                     onClick={() => void handleApplyBulkTag()}
                     style={{ padding: '5px 10px', fontSize: 12 }}
                   >
-                    Add Tag
+                    {t('ui.diary.addTag')}
                   </button>
                 </div>
               )}
@@ -480,7 +483,7 @@ export const DiaryView: React.FC<DiaryViewProps> = ({
                 onClick={handleBulkExport}
                 style={{ padding: '5px 10px', fontSize: 12 }}
               >
-                Export Selected
+                {t('ui.diary.exportSelected')}
               </button>
               {onBulkDelete && (
                 <button
@@ -490,7 +493,7 @@ export const DiaryView: React.FC<DiaryViewProps> = ({
                   onClick={() => void handleApplyBulkDelete()}
                   style={{ padding: '5px 10px', fontSize: 12, color: 'var(--md-sys-color-error)' }}
                 >
-                  Delete Selected
+                  {t('ui.diary.deleteSelected')}
                 </button>
               )}
             </div>
@@ -507,14 +510,14 @@ export const DiaryView: React.FC<DiaryViewProps> = ({
           >
             history_edu
           </span>
-          <h3 style={{ margin: '12px 0 4px 0' }}>No entries yet!</h3>
+          <h3 style={{ margin: '12px 0 4px 0' }}>{t('ui.diary.emptyTitle')}</h3>
           <p
             style={{
               margin: 0,
               color: 'var(--md-sys-color-on-surface-variant)',
             }}
           >
-            Log your daily mood on the calendar to build your diary.
+            {t('ui.diary.emptySubtitle')}
           </p>
         </div>
       ) : (
@@ -554,7 +557,7 @@ export const DiaryView: React.FC<DiaryViewProps> = ({
                 const unit = cat?.unit?.trim() || (type === 'duration' ? 'min' : 'count');
                 return {
                   key,
-                  label: cat?.name || key,
+                  label: getLocalizedCategoryName(cat?.name || key, t),
                   formatted: formatHabitValue(val, type, unit),
                   icon: type === 'duration' ? 'timer' : 'water_drop',
                 };
@@ -598,7 +601,7 @@ export const DiaryView: React.FC<DiaryViewProps> = ({
                         checked={isChecked}
                         onChange={() => toggleSelectDate(entry.date)}
                         onClick={(e) => e.stopPropagation()}
-                        aria-label={`Select entry ${entry.date}`}
+                        aria-label={t('ui.diary.selectEntryAria', { date: entry.date })}
                         style={{ accentColor: 'var(--md-sys-color-primary)', width: 16, height: 16 }}
                       />
                     )}
@@ -625,13 +628,13 @@ export const DiaryView: React.FC<DiaryViewProps> = ({
                       </span>
                       {scores.length > 1 && (
                         <div
-                          aria-label={`Intra-day mood progression: ${scores.join(', ')}`}
+                          aria-label={t('ui.diary.intraDayAria', { scores: scores.join(', ') })}
                           style={{ display: 'flex', alignItems: 'center', gap: 4, marginTop: 2 }}
                         >
                           {scores.map((s, idx) => (
                             <span
                               key={idx}
-                              title={`Check-in #${idx + 1}: ${MOOD_LABELS[s] || s}`}
+                              title={t('ui.diary.checkInTooltip', { index: idx + 1, mood: getMoodLabel(s, t) || s })}
                               style={{
                                 width: 8,
                                 height: 8,
@@ -656,7 +659,7 @@ export const DiaryView: React.FC<DiaryViewProps> = ({
                       fontSize: 12,
                     }}
                   >
-                    {MOOD_LABELS[entry.score]}
+                    {getMoodLabel(entry.score, t)}
                   </span>
                 </div>
 
@@ -681,7 +684,7 @@ export const DiaryView: React.FC<DiaryViewProps> = ({
                       <DiaryPhotoThumb
                         key={`${entry.date}-img-${idx}`}
                         img={img}
-                        alt={`Memory ${idx + 1} for ${entry.date}`}
+                        alt={t('ui.diary.memoryAlt', { index: idx + 1, date: entry.date })}
                       />
                     ))}
                   </div>
@@ -796,7 +799,7 @@ export const DiaryView: React.FC<DiaryViewProps> = ({
               onClick={() => setVisibleCount((c) => c + 30)}
               style={{ alignSelf: 'center', marginTop: 4 }}
             >
-              Show more ({sortedEntries.length - visibleCount} remaining)
+              {t('ui.diary.showMore', { count: sortedEntries.length - visibleCount })}
             </button>
           )}
         </div>

@@ -1,0 +1,36 @@
+{
+  "appTitle": "Pawsitive",
+  "nav": {
+    "calendar": "Calendrier",
+    "diary": "Journal",
+    "stats": "Statistiques",
+    "heartRate": "Fréquence cardiaque",
+    "settings": "Paramètres"
+  },
+  "settings": {
+    "title": "Paramètres",
+    "language": "Langue",
+    "languageDescription": "Choisissez la langue d'affichage du tableau de bord web.",
+    "languageSystem": "Navigateur par défaut",
+    "languageEn": "English",
+    "languageFr": "Français"
+  },
+  "defaultCategories": {
+    "emotions": "Émotions",
+    "activities": "Activités",
+    "selfCare": "Bien-être",
+    "meditation": "Méditation",
+    "workouts": "Entraînements",
+    "waterIntake": "Hydratation",
+    "exercise": "Exercice",
+    "sleep": "Sommeil"
+  },
+  "common": {
+    "save": "Enregistrer",
+    "cancel": "Annuler",
+    "delete": "Supprimer",
+    "edit": "Modifier",
+    "close": "Fermer",
+    "confirm": "Confirmer"
+  }
+}

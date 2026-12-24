@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { AudioAttachment } from '../types/models';
 import { SyncService } from '../services/syncService';
 import { useAudioUrl } from '../utils/audioResolver';
@@ -53,6 +54,7 @@ const AudioMemoRow: React.FC<{
   onUpdateTranscript: (id: string, transcript: string) => void;
   onDelete: (id: string) => void;
 }> = ({ memo, onUpdateTranscript, onDelete }) => {
+  const { t } = useTranslation();
   const audioUrl = useAudioUrl(memo.id, memo.url, memo.mime_type);
   const [editingTranscript, setEditingTranscript] = useState(false);
   const [draftTranscript, setDraftTranscript] = useState(memo.transcript || '');
@@ -73,15 +75,15 @@ const AudioMemoRow: React.FC<{
             graphic_eq
           </span>
           <span style={{ fontSize: 12.5, fontWeight: 700 }}>
-            Voice Memo · {formatDurationMs(memo.duration_ms)}
+            {t('ui.voiceMemos.memoRowTitle', { duration: formatDurationMs(memo.duration_ms) })}
           </span>
         </div>
         <div style={{ display: 'flex', gap: 4 }}>
           <button
             type="button"
             className="m3-icon-btn"
-            aria-label="Edit transcript"
-            title="Edit transcript"
+            aria-label={t('ui.voiceMemos.editTranscript')}
+            title={t('ui.voiceMemos.editTranscript')}
             onClick={() => {
               setDraftTranscript(memo.transcript || '');
               setEditingTranscript((v) => !v);
@@ -95,8 +97,8 @@ const AudioMemoRow: React.FC<{
           <button
             type="button"
             className="m3-icon-btn"
-            aria-label="Delete voice memo"
-            title="Delete voice memo"
+            aria-label={t('ui.voiceMemos.deleteMemo')}
+            title={t('ui.voiceMemos.deleteMemo')}
             onClick={() => onDelete(memo.id)}
             style={{ width: 28, height: 28, color: 'var(--md-sys-color-error)' }}
           >
@@ -112,11 +114,11 @@ const AudioMemoRow: React.FC<{
           controls
           src={audioUrl}
           style={{ width: '100%', height: 34 }}
-          aria-label={`Voice memo playback (${formatDurationMs(memo.duration_ms)})`}
+          aria-label={t('ui.voiceMemos.playbackAria', { duration: formatDurationMs(memo.duration_ms) })}
         />
       ) : (
         <div style={{ fontSize: 11.5, color: 'var(--md-sys-color-outline)' }}>
-          Encrypted audio ready (unlock vault or connect to load playback).
+          {t('ui.voiceMemos.encryptedReady')}
         </div>
       )}
 
@@ -126,8 +128,8 @@ const AudioMemoRow: React.FC<{
             type="text"
             value={draftTranscript}
             onChange={(e) => setDraftTranscript(e.target.value)}
-            placeholder="Add or edit memo transcript..."
-            aria-label="Voice memo transcript"
+            placeholder={t('ui.voiceMemos.transcriptPlaceholder')}
+            aria-label={t('ui.voiceMemos.transcriptAria')}
             className="m3-input"
             style={{ flex: 1, padding: '5px 10px', fontSize: 12 }}
           />
@@ -140,7 +142,7 @@ const AudioMemoRow: React.FC<{
               setEditingTranscript(false);
             }}
           >
-            Save
+            {t('common.save')}
           </button>
         </div>
       ) : (
@@ -174,6 +176,7 @@ export const VoiceMemosCard: React.FC<VoiceMemosCardProps> = ({
   onChangeAudioNotes,
   onAppendDictationToNotes,
 }) => {
+  const { t } = useTranslation();
   const [recording, setRecording] = useState(false);
   const [elapsedMs, setElapsedMs] = useState(0);
   const [uploading, setUploading] = useState(false);
@@ -211,7 +214,7 @@ export const VoiceMemosCard: React.FC<VoiceMemosCardProps> = ({
   const handleStartRecording = async () => {
     setError(null);
     if (!recorderSupported) {
-      setError('Audio recording is not supported in this browser.');
+      setError(t('ui.voiceMemos.errNotSupported'));
       return;
     }
     try {
@@ -263,7 +266,7 @@ export const VoiceMemosCard: React.FC<VoiceMemosCardProps> = ({
             onChangeAudioNotes([...audioNotes, nextMemo]);
           })
           .catch((err) => {
-            setError(err instanceof Error ? err.message : 'Failed to upload voice memo.');
+            setError(err instanceof Error ? err.message : t('ui.voiceMemos.errUploadFailed'));
           })
           .finally(() => {
             setUploading(false);
@@ -277,7 +280,7 @@ export const VoiceMemosCard: React.FC<VoiceMemosCardProps> = ({
       }, 250);
     } catch (err) {
       setError(
-        err instanceof Error ? err.message : 'Microphone access denied or unavailable.',
+        err instanceof Error ? err.message : t('ui.voiceMemos.errMicDenied'),
       );
     }
   };
@@ -298,7 +301,7 @@ export const VoiceMemosCard: React.FC<VoiceMemosCardProps> = ({
 
     const Ctor = getSpeechRecognitionCtor();
     if (!Ctor) {
-      setError('Native Speech Recognition is not available in this browser.');
+      setError(t('ui.voiceMemos.errSpeechUnavailable'));
       return;
     }
 
@@ -331,7 +334,7 @@ export const VoiceMemosCard: React.FC<VoiceMemosCardProps> = ({
       setDictating(true);
     } catch {
       setDictating(false);
-      setError('Could not start voice dictation.');
+      setError(t('ui.voiceMemos.errDictationStart'));
     }
   };
 
@@ -367,7 +370,7 @@ export const VoiceMemosCard: React.FC<VoiceMemosCardProps> = ({
           >
             mic
           </span>
-          <span style={{ fontSize: 16, fontWeight: 700 }}>Voice Memos</span>
+          <span style={{ fontSize: 16, fontWeight: 700 }}>{t('ui.voiceMemos.title')}</span>
           {audioNotes.length > 0 && (
             <span style={{ fontSize: 12, color: 'var(--md-sys-color-outline)' }}>
               ({audioNotes.length})
@@ -382,12 +385,12 @@ export const VoiceMemosCard: React.FC<VoiceMemosCardProps> = ({
               className={dictating ? 'm3-btn-filled' : 'm3-btn-outlined'}
               onClick={handleToggleDictation}
               style={{ padding: '5px 10px', fontSize: 12 }}
-              title="Dictate into daily notes using browser Speech API"
+              title={t('ui.voiceMemos.dictateTitle')}
             >
               <span className="material-symbols-rounded" style={{ fontSize: 16 }}>
                 record_voice_over
               </span>
-              {dictating ? 'Listening...' : 'Dictate'}
+              {dictating ? t('ui.voiceMemos.listening') : t('ui.voiceMemos.dictate')}
             </button>
           )}
           {!recording ? (
@@ -399,14 +402,14 @@ export const VoiceMemosCard: React.FC<VoiceMemosCardProps> = ({
               style={{ padding: '5px 10px', fontSize: 12 }}
               title={
                 recorderSupported
-                  ? 'Record encrypted voice memo'
-                  : 'MediaRecorder unavailable in this browser'
+                  ? t('ui.voiceMemos.recordTitle')
+                  : t('ui.voiceMemos.recorderUnavailable')
               }
             >
               <span className="material-symbols-rounded" style={{ fontSize: 16 }}>
                 mic
               </span>
-              {uploading ? 'Encrypting...' : 'Record'}
+              {uploading ? t('ui.voiceMemos.encrypting') : t('ui.voiceMemos.record')}
             </button>
           ) : (
             <button
@@ -423,7 +426,7 @@ export const VoiceMemosCard: React.FC<VoiceMemosCardProps> = ({
               <span className="material-symbols-rounded" style={{ fontSize: 16 }}>
                 stop_circle
               </span>
-              Stop ({formatDurationMs(elapsedMs)})
+              {t('ui.voiceMemos.stop', { duration: formatDurationMs(elapsedMs) })}
             </button>
           )}
         </div>

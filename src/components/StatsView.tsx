@@ -1,7 +1,10 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
+import type { TFunction } from 'i18next';
 import type { EChartsCoreOption } from 'echarts/core';
 import { DayEntry, MoodPalette, TagCategory, TagItem } from '../types/models';
-import { getMoodColorHex, MOOD_LABELS } from '../theme/palettes';
+import { getMoodColorHex, getMoodLabel } from '../theme/palettes';
+import { getLocalizedCategoryName } from '../utils/categoryI18n';
 import { AuthService } from '../services/authService';
 import { escapeHtml } from '../utils/security';
 import {
@@ -80,27 +83,30 @@ function formatPValue(p: number | null): string {
   return `p = ${p.toFixed(3)}`;
 }
 
-function reliabilityBadgeMeta(reliability: StatisticalReliability): {
+function reliabilityBadgeMeta(
+  reliability: StatisticalReliability,
+  t: TFunction,
+): {
   label: string;
   color: string;
   bg: string;
 } {
   if (reliability === 'strong') {
     return {
-      label: 'Strong (p < 0.05)',
+      label: t('ui.stats.reliability.strong'),
       color: '#2dd4bf',
       bg: 'rgba(45, 212, 191, 0.16)',
     };
   }
   if (reliability === 'low_sample') {
     return {
-      label: 'Low Sample (n < 7)',
+      label: t('ui.stats.reliability.lowSample'),
       color: 'var(--md-sys-color-outline)',
       bg: 'var(--md-sys-color-surface-container-high)',
     };
   }
   return {
-    label: 'Moderate',
+    label: t('ui.stats.reliability.moderate'),
     color: '#f59e0b',
     bg: 'rgba(245, 158, 11, 0.16)',
   };
@@ -116,6 +122,7 @@ export const StatsView: React.FC<StatsViewProps> = ({
   initialTimeRange,
   onRouteStateChange,
 }) => {
+  const { t } = useTranslation();
   const theme = useChartTheme();
   const [activeSubTab, setActiveSubTab] = useState<StatsSubTab>(initialSubTab ?? 'overview');
   const [timeRange, setTimeRange] = useState<StatsTimeRange>(initialTimeRange ?? '90d');
@@ -206,7 +213,7 @@ export const StatsView: React.FC<StatsViewProps> = ({
             setDailyHr(rows);
           }
         } else if (res.status !== 401 && res.status !== 403 && res.status !== 404) {
-          setHrError(`Biometrics unavailable (HTTP ${res.status})`);
+          setHrError(t('ui.stats.biometricsUnavailable', { status: res.status }));
         }
       } catch {
         // Aborted or offline: keep journal analytics fully functional
@@ -252,10 +259,14 @@ export const StatsView: React.FC<StatsViewProps> = ({
     if (filterValue.startsWith('cat::')) {
       const catId = filterValue.slice(5);
       const cat = categories.find((c) => c.id === catId);
-      return { kind: 'category', categoryId: catId, label: cat?.name || catId };
+      return {
+        kind: 'category',
+        categoryId: catId,
+        label: cat ? getLocalizedCategoryName(cat.name, t) : catId,
+      };
     }
     return { kind: 'all' };
-  }, [filterValue, categories]);
+  }, [filterValue, categories, t]);
 
   const rangeSlice = useMemo(
     () => filterEntriesByRange(allSortedEntries, timeRange),
@@ -480,15 +491,15 @@ export const StatsView: React.FC<StatsViewProps> = ({
           const color = escapeHtml(moodHexColors[pt.score as 1 | 2 | 3 | 4 | 5] || theme.primary);
           const lines = [
             `<div style="font-weight:700;margin-bottom:4px">${escapeHtml(pt.date)}</div>`,
-            `<div><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${color};margin-right:6px"></span>Mood: <b>${pt.score}/5 (${escapeHtml(MOOD_LABELS[pt.score] || '')})</b></div>`,
+            `<div><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${color};margin-right:6px"></span>${escapeHtml(t('ui.stats.tooltip.mood'))}: <b>${pt.score}/5 (${escapeHtml(getMoodLabel(pt.score, t))})</b></div>`,
           ];
-          if (pt.ma7 !== null) lines.push(`<div>7-Day MA: <b>${pt.ma7.toFixed(2)}</b></div>`);
-          if (pt.ma30 !== null) lines.push(`<div>30-Day MA: <b>${pt.ma30.toFixed(2)}</b></div>`);
+          if (pt.ma7 !== null) lines.push(`<div>${escapeHtml(t('ui.stats.tooltip.ma7'))}: <b>${pt.ma7.toFixed(2)}</b></div>`);
+          if (pt.ma30 !== null) lines.push(`<div>${escapeHtml(t('ui.stats.tooltip.ma30'))}: <b>${pt.ma30.toFixed(2)}</b></div>`);
           if (pt.intraCount >= 2) {
-            lines.push(`<div>Intra-day range: <b>${pt.minIntra}–${pt.maxIntra}</b> (${pt.intraCount} logs)</div>`);
+            lines.push(`<div>${escapeHtml(t('ui.stats.tooltip.intraRange'))}: <b>${pt.minIntra}–${pt.maxIntra}</b> (${escapeHtml(t('ui.stats.tooltip.logsCount', { count: pt.intraCount }))})</div>`);
           }
           if (onSelectDate) {
-            lines.push(`<div style="margin-top:4px;opacity:0.7;font-size:11px">Click point to inspect entry</div>`);
+            lines.push(`<div style="margin-top:4px;opacity:0.7;font-size:11px">${escapeHtml(t('ui.stats.tooltip.clickInspectEntry'))}</div>`);
           }
           return lines.join('');
         },
@@ -537,7 +548,7 @@ export const StatsView: React.FC<StatsViewProps> = ({
         : undefined,
       series: [
         {
-          name: 'Daily Mood',
+          name: t('ui.stats.series.dailyMood'),
           type: 'line',
           smooth: 0.25,
           symbolSize: 7,
@@ -569,7 +580,7 @@ export const StatsView: React.FC<StatsViewProps> = ({
                   symbol: 'none',
                   lineStyle: { color: theme.outline, type: 'dotted', width: 1.2 },
                   label: {
-                    formatter: `Avg ${overview.avgMood.toFixed(2)}`,
+                    formatter: `${t('ui.stats.series.avgShort')} ${overview.avgMood.toFixed(2)}`,
                     color: theme.textSecondary,
                     fontSize: 10.5,
                     position: 'insideEndTop',
@@ -579,7 +590,7 @@ export const StatsView: React.FC<StatsViewProps> = ({
               : undefined,
         },
         {
-          name: '7d MA',
+          name: t('ui.stats.series.ma7'),
           type: 'line',
           smooth: 0.4,
           symbol: 'none',
@@ -588,7 +599,7 @@ export const StatsView: React.FC<StatsViewProps> = ({
           lineStyle: { width: 2.4, color: '#2dd4bf' },
         },
         {
-          name: '30d MA',
+          name: t('ui.stats.series.ma30'),
           type: 'line',
           smooth: 0.4,
           symbol: 'none',
@@ -598,12 +609,12 @@ export const StatsView: React.FC<StatsViewProps> = ({
         },
       ],
     };
-  }, [timeline, tooltipBase, moodHexColors, theme, overview.avgMood, overview.totalLogs, hasSelectDate]);
+  }, [timeline, tooltipBase, moodHexColors, theme, overview.avgMood, overview.totalLogs, hasSelectDate, t]);
 
   // ---------------- CHART 2: MOOD DISTRIBUTION DONUT ----------------
   const distributionDonutOption: EChartsCoreOption = useMemo(() => {
     const data = [5, 4, 3, 2, 1].map((s) => ({
-      name: MOOD_LABELS[s],
+      name: getMoodLabel(s, t),
       value: overview.distribution[s] || 0,
       itemStyle: { color: moodHexColors[s as 1 | 2 | 3 | 4 | 5] },
     }));
@@ -633,7 +644,7 @@ export const StatsView: React.FC<StatsViewProps> = ({
         },
       ],
     };
-  }, [overview.distribution, moodHexColors, tooltipBase, theme.surface]);
+  }, [overview.distribution, moodHexColors, tooltipBase, theme.surface, t]);
 
   // ---------------- CHART 3: WEEKDAY BAR / RADAR ----------------
   const weekdayOption: EChartsCoreOption = useMemo(() => {
@@ -654,12 +665,12 @@ export const StatsView: React.FC<StatsViewProps> = ({
         },
         series: [
           {
-            name: 'Weekday Avg Mood',
+            name: t('ui.stats.series.weekdayAvgMood'),
             type: 'radar',
             data: [
               {
                 value: weekdayStats.map((w) => Number(w.avg.toFixed(2))),
-                name: 'Average Mood',
+                name: t('ui.stats.kpi.avgMood'),
                 areaStyle: { color: 'rgba(186, 195, 255, 0.25)' },
                 lineStyle: { color: theme.primary, width: 2.5 },
                 itemStyle: { color: theme.primary },
@@ -680,7 +691,7 @@ export const StatsView: React.FC<StatsViewProps> = ({
           const idx = (items[0] as { dataIndex?: number })?.dataIndex ?? 0;
           const w = weekdayStats[idx];
           if (!w) return '';
-          return `<b>${escapeHtml(w.label)}</b><br/>Avg Mood: <b>${w.count > 0 ? w.avg.toFixed(2) : '—'}</b> / 5<br/>Std Dev: <b>${w.count > 1 ? w.stdDev.toFixed(2) : '—'}</b><br/>Entries: <b>${w.count}</b>`;
+          return `<b>${escapeHtml(w.label)}</b><br/>${escapeHtml(t('ui.stats.tooltip.avgMood'))}: <b>${w.count > 0 ? w.avg.toFixed(2) : '—'}</b> / 5<br/>${escapeHtml(t('ui.stats.tooltip.stdDev'))}: <b>${w.count > 1 ? w.stdDev.toFixed(2) : '—'}</b><br/>${escapeHtml(t('ui.stats.tooltip.entries'))}: <b>${w.count}</b>`;
         },
       },
       grid: { top: 24, left: 34, right: 16, bottom: 26 },
@@ -723,7 +734,7 @@ export const StatsView: React.FC<StatsViewProps> = ({
         },
       ],
     };
-  }, [weekdayChartMode, weekdayStats, tooltipBase, theme, moodHexColors]);
+  }, [weekdayChartMode, weekdayStats, tooltipBase, theme, moodHexColors, t]);
 
   // ---------------- CHART 4: CALENDAR HEATMAP ----------------
   const calendarHeatmapOption: EChartsCoreOption = useMemo(() => {
@@ -740,7 +751,7 @@ export const StatsView: React.FC<StatsViewProps> = ({
           const p = raw as { value?: [string, number] };
           if (!p.value) return '';
           const [date, score] = p.value;
-          return `<b>${escapeHtml(date)}</b><br/>Mood: <b>${score}/5 (${escapeHtml(MOOD_LABELS[score] || '')})</b>${onSelectDate ? '<br/><span style="opacity:0.7;font-size:11px">Click to inspect</span>' : ''}`;
+          return `<b>${escapeHtml(date)}</b><br/>${escapeHtml(t('ui.stats.tooltip.mood'))}: <b>${score}/5 (${escapeHtml(getMoodLabel(score, t))})</b>${onSelectDate ? `<br/><span style="opacity:0.7;font-size:11px">${escapeHtml(t('ui.stats.tooltip.clickInspect'))}</span>` : ''}`;
         },
       },
       visualMap: {
@@ -749,11 +760,11 @@ export const StatsView: React.FC<StatsViewProps> = ({
         left: 'center',
         bottom: 0,
         pieces: [
-          { value: 1, label: MOOD_LABELS[1], color: moodHexColors[1] },
-          { value: 2, label: MOOD_LABELS[2], color: moodHexColors[2] },
-          { value: 3, label: MOOD_LABELS[3], color: moodHexColors[3] },
-          { value: 4, label: MOOD_LABELS[4], color: moodHexColors[4] },
-          { value: 5, label: MOOD_LABELS[5], color: moodHexColors[5] },
+          { value: 1, label: getMoodLabel(1, t), color: moodHexColors[1] },
+          { value: 2, label: getMoodLabel(2, t), color: moodHexColors[2] },
+          { value: 3, label: getMoodLabel(3, t), color: moodHexColors[3] },
+          { value: 4, label: getMoodLabel(4, t), color: moodHexColors[4] },
+          { value: 5, label: getMoodLabel(5, t), color: moodHexColors[5] },
         ],
         textStyle: { color: theme.textSecondary, fontSize: 11 },
       },
@@ -783,7 +794,7 @@ export const StatsView: React.FC<StatsViewProps> = ({
         },
       ],
     };
-  }, [selectedYear, allSortedEntries, parsedFilter, tags, tooltipBase, moodHexColors, theme, hasSelectDate]);
+  }, [selectedYear, allSortedEntries, parsedFilter, tags, tooltipBase, moodHexColors, theme, hasSelectDate, t]);
 
   // ---------------- CHART 5: INTRA-DAY VOLATILITY & SPREAD ----------------
   const volatilityOption: EChartsCoreOption = useMemo(() => {
@@ -797,7 +808,7 @@ export const StatsView: React.FC<StatsViewProps> = ({
           const idx = (items[0] as { dataIndex?: number })?.dataIndex ?? 0;
           const pt = recent[idx];
           if (!pt) return '';
-          return `<b>${escapeHtml(pt.date)}</b><br/>Final Mood: <b>${pt.score}/5</b><br/>Intra-Day Range: <b>${pt.minIntra} – ${pt.maxIntra}</b><br/>Spread: <b>${pt.swing}</b> (${pt.intraCount} check-in${pt.intraCount > 1 ? 's' : ''})`;
+          return `<b>${escapeHtml(pt.date)}</b><br/>${escapeHtml(t('ui.stats.tooltip.finalMood'))}: <b>${pt.score}/5</b><br/>${escapeHtml(t('ui.stats.tooltip.intraDayRange'))}: <b>${pt.minIntra} – ${pt.maxIntra}</b><br/>${escapeHtml(t('ui.stats.tooltip.spread'))}: <b>${pt.swing}</b> (${escapeHtml(t('ui.stats.tooltip.checkinsCount', { count: pt.intraCount }))})`;
         },
       },
       legend: {
@@ -822,7 +833,7 @@ export const StatsView: React.FC<StatsViewProps> = ({
       },
       series: [
         {
-          name: 'Floor',
+          name: t('ui.stats.series.floor'),
           type: 'bar',
           stack: 'spread',
           silent: true,
@@ -830,7 +841,7 @@ export const StatsView: React.FC<StatsViewProps> = ({
           data: recent.map((p) => p.minIntra),
         },
         {
-          name: 'Intra-Day Swing',
+          name: t('ui.stats.series.intraDaySwing'),
           type: 'bar',
           stack: 'spread',
           barMaxWidth: 14,
@@ -841,7 +852,7 @@ export const StatsView: React.FC<StatsViewProps> = ({
           data: recent.map((p) => Math.max(0, p.maxIntra - p.minIntra)),
         },
         {
-          name: 'Daily Score',
+          name: t('ui.stats.series.dailyScore'),
           type: 'line',
           smooth: 0.25,
           symbolSize: 6,
@@ -851,7 +862,7 @@ export const StatsView: React.FC<StatsViewProps> = ({
         },
       ],
     };
-  }, [timeline, tooltipBase, theme]);
+  }, [timeline, tooltipBase, theme, t]);
 
   // ---------------- CHART 6: WEEKDAY × MOOD SCORE HEATMAP ----------------
   const weekdayMatrixOption: EChartsCoreOption = useMemo(() => {
@@ -873,7 +884,7 @@ export const StatsView: React.FC<StatsViewProps> = ({
           const [dIdx, sIdx, cnt] = p.value;
           const day = weekdayStats[dIdx];
           const pct = day && day.count > 0 ? Math.round((cnt / day.count) * 100) : 0;
-          return `<b>${escapeHtml(day?.label)} · ${escapeHtml(MOOD_LABELS[sIdx + 1])} (${sIdx + 1}/5)</b><br/>Days: <b>${cnt}</b> (${pct}% of ${escapeHtml(day?.label)}s)`;
+          return `<b>${escapeHtml(day?.label)} · ${escapeHtml(getMoodLabel(sIdx + 1, t))} (${sIdx + 1}/5)</b><br/>${escapeHtml(t('ui.stats.tooltip.days'))}: <b>${cnt}</b> (${pct}% ${escapeHtml(t('ui.stats.tooltip.ofWeekday', { day: day?.label }))})`;
         },
       },
       grid: { top: 12, left: 68, right: 16, bottom: 28 },
@@ -885,7 +896,7 @@ export const StatsView: React.FC<StatsViewProps> = ({
       },
       yAxis: {
         type: 'category',
-        data: [1, 2, 3, 4, 5].map((s) => `${s} · ${MOOD_LABELS[s]}`),
+        data: [1, 2, 3, 4, 5].map((s) => `${s} · ${getMoodLabel(s, t)}`),
         axisLine: { lineStyle: { color: theme.outlineVariant } },
         axisLabel: { color: theme.textSecondary, fontSize: 11 },
       },
@@ -919,7 +930,7 @@ export const StatsView: React.FC<StatsViewProps> = ({
         },
       ],
     };
-  }, [weekdayStats, tooltipBase, theme]);
+  }, [weekdayStats, tooltipBase, theme, t]);
 
   // ---------------- CHART 7: DIVERGING MOOD IMPACT BARS ----------------
   const sortedDriversForMode = useMemo(() => {
@@ -951,19 +962,19 @@ export const StatsView: React.FC<StatsViewProps> = ({
           const d = combined[idx];
           if (!d) return '';
           const lines = [
-            `<b>${escapeHtml(d.name)}</b> <span style="opacity:0.7">(${escapeHtml(d.kind)})</span>`,
-            `Same-Day: <b>${formatDeltaBadge(d.delta)}</b> (avg ${d.avg.toFixed(2)}, n=${d.count})`,
+            `<b>${escapeHtml(d.name)}</b> <span style="opacity:0.7">(${escapeHtml(t(`ui.stats.driverKind.${d.kind}`))})</span>`,
+            `${escapeHtml(t('ui.stats.tooltip.sameDay'))}: <b>${formatDeltaBadge(d.delta)}</b> (${escapeHtml(t('ui.stats.tooltip.avgShort'))} ${d.avg.toFixed(2)}, n=${d.count})`,
           ];
           if (d.pearsonR !== null) {
             lines.push(
               `Pearson r: <b>${d.pearsonR >= 0 ? '+' : ''}${d.pearsonR.toFixed(2)}</b> (${escapeHtml(formatPValue(d.pValue))})`,
             );
           }
-          const relMeta = reliabilityBadgeMeta(d.reliability);
-          lines.push(`Confidence: <b>${escapeHtml(relMeta.label)}</b>`);
+          const relMeta = reliabilityBadgeMeta(d.reliability, t);
+          lines.push(`${escapeHtml(t('ui.stats.tooltip.confidence'))}: <b>${escapeHtml(relMeta.label)}</b>`);
           if (d.nextDayDelta !== null && d.nextDayAvg !== null) {
             lines.push(
-              `Next-Day Carryover: <b>${formatDeltaBadge(d.nextDayDelta)}</b> (avg ${d.nextDayAvg.toFixed(2)}, n=${d.nextDayCount})`,
+              `${escapeHtml(t('ui.stats.tooltip.nextDayCarryover'))}: <b>${formatDeltaBadge(d.nextDayDelta)}</b> (${escapeHtml(t('ui.stats.tooltip.avgShort'))} ${d.nextDayAvg.toFixed(2)}, n=${d.nextDayCount})`,
             );
           }
           return lines.join('<br/>');
@@ -1017,7 +1028,7 @@ export const StatsView: React.FC<StatsViewProps> = ({
         },
       ],
     };
-  }, [sortedDriversForMode, impactMode, tooltipBase, theme]);
+  }, [sortedDriversForMode, impactMode, tooltipBase, theme, t]);
 
   // ---------------- CHART 8: SAME-DAY VS NEXT-DAY SCATTER ----------------
   const lagScatterOption: EChartsCoreOption = useMemo(() => {
@@ -1028,13 +1039,13 @@ export const StatsView: React.FC<StatsViewProps> = ({
         formatter: (raw: unknown) => {
           const d = (raw as { data?: { driver?: DriverImpact } })?.data?.driver;
           if (!d) return '';
-          const relMeta = reliabilityBadgeMeta(d.reliability);
-          return `<b>${escapeHtml(d.name)}</b> (n=${d.count}, ${escapeHtml(relMeta.label)})<br/>Same-Day Δ: <b>${formatDeltaBadge(d.delta)}</b><br/>Next-Day Δ: <b>${formatDeltaBadge(d.nextDayDelta)}</b>`;
+          const relMeta = reliabilityBadgeMeta(d.reliability, t);
+          return `<b>${escapeHtml(d.name)}</b> (n=${d.count}, ${escapeHtml(relMeta.label)})<br/>${escapeHtml(t('ui.stats.tooltip.sameDayDelta'))}: <b>${formatDeltaBadge(d.delta)}</b><br/>${escapeHtml(t('ui.stats.tooltip.nextDayDelta'))}: <b>${formatDeltaBadge(d.nextDayDelta)}</b>`;
         },
       },
       grid: { top: 24, left: 48, right: 24, bottom: 38 },
       xAxis: {
-        name: 'Same-Day Δ',
+        name: t('ui.stats.tooltip.sameDayDelta'),
         nameLocation: 'middle',
         nameGap: 24,
         nameTextStyle: { color: theme.textSecondary, fontSize: 11 },
@@ -1043,7 +1054,7 @@ export const StatsView: React.FC<StatsViewProps> = ({
         splitLine: { lineStyle: { color: theme.outlineVariant, opacity: 0.35, type: 'dashed' } },
       },
       yAxis: {
-        name: 'Next-Day Δ',
+        name: t('ui.stats.tooltip.nextDayDelta'),
         nameTextStyle: { color: theme.textSecondary, fontSize: 11 },
         type: 'value',
         axisLabel: { color: theme.textSecondary, fontSize: 10.5 },
@@ -1083,7 +1094,7 @@ export const StatsView: React.FC<StatsViewProps> = ({
         },
       ],
     };
-  }, [driverImpacts, tooltipBase, theme]);
+  }, [driverImpacts, tooltipBase, theme, t]);
 
   // ---------------- CHART 9: ACTIVITY -> EMOTION -> MOOD SANKEY ----------------
   const sankeyOption: EChartsCoreOption = useMemo(() => {
@@ -1102,10 +1113,10 @@ export const StatsView: React.FC<StatsViewProps> = ({
           if (p.dataType === 'edge' && p.data?.source && p.data?.target) {
             const srcLabel = escapeHtml(labelMap.get(p.data.source) || p.data.source);
             const tgtLabel = escapeHtml(labelMap.get(p.data.target) || p.data.target);
-            return `<b>${srcLabel}</b> → <b>${tgtLabel}</b><br/>Co-occurrences: <b>${p.data.value}</b>`;
+            return `<b>${srcLabel}</b> → <b>${tgtLabel}</b><br/>${escapeHtml(t('ui.stats.tooltip.coOccurrences'))}: <b>${p.data.value}</b>`;
           }
           const nodeLabel = escapeHtml(labelMap.get(p.name || '') || p.name);
-          return `<b>${nodeLabel}</b><br/>Weight: <b>${p.value ?? 0}</b>`;
+          return `<b>${nodeLabel}</b><br/>${escapeHtml(t('ui.stats.tooltip.weight'))}: <b>${p.value ?? 0}</b>`;
         },
       },
       series: [
@@ -1139,11 +1150,12 @@ export const StatsView: React.FC<StatsViewProps> = ({
         },
       ],
     };
-  }, [sankeyData, tooltipBase, theme]);
+  }, [sankeyData, tooltipBase, theme, t]);
 
   // ---------------- CHART 10: HABIT VOLUME + MOOD OVERLAY ----------------
   const habitTimelineOption: EChartsCoreOption = useMemo(() => {
     if (!activeHabit) return {};
+    const habitLabel = getLocalizedCategoryName(activeHabit.name, t);
     const series = activeHabit.dailySeries;
     const showZoom = series.length > 25;
     return {
@@ -1155,7 +1167,7 @@ export const StatsView: React.FC<StatsViewProps> = ({
           const idx = (items[0] as { dataIndex?: number })?.dataIndex ?? 0;
           const pt = series[idx];
           if (!pt) return '';
-          return `<b>${escapeHtml(pt.date)}</b><br/>${escapeHtml(activeHabit.name)}: <b>${escapeHtml(formatHabitValue(pt.value, activeHabit.type, activeHabit.unit))}</b><br/>Mood: <b>${pt.mood}/5</b>`;
+          return `<b>${escapeHtml(pt.date)}</b><br/>${escapeHtml(habitLabel)}: <b>${escapeHtml(formatHabitValue(pt.value, activeHabit.type, activeHabit.unit))}</b><br/>${escapeHtml(t('ui.stats.tooltip.mood'))}: <b>${pt.mood}/5</b>`;
         },
       },
       legend: { top: 0, left: 0, textStyle: { color: theme.textSecondary, fontSize: 11.5 } },
@@ -1198,7 +1210,7 @@ export const StatsView: React.FC<StatsViewProps> = ({
         : undefined,
       series: [
         {
-          name: activeHabit.name,
+          name: habitLabel,
           type: 'bar',
           barMaxWidth: 22,
           itemStyle: { color: theme.primary, borderRadius: [6, 6, 0, 0], opacity: 0.85 },
@@ -1210,13 +1222,13 @@ export const StatsView: React.FC<StatsViewProps> = ({
                   symbol: 'none',
                   lineStyle: { color: '#66bb6a', type: 'dashed', width: 1.8 },
                   label: {
-                    formatter: `Goal ${formatHabitValue(
+                    formatter: `${t('ui.stats.series.goal')} ${formatHabitValue(
                       activeHabit.goalPeriod === 'weekly'
                         ? Number((activeHabit.goalValue / 7).toFixed(1))
                         : activeHabit.goalValue,
                       activeHabit.type,
                       activeHabit.unit,
-                    )}${activeHabit.goalPeriod === 'weekly' ? '/d eq' : ''}`,
+                    )}${activeHabit.goalPeriod === 'weekly' ? t('ui.stats.series.perDayEq') : ''}`,
                     color: '#66bb6a',
                     fontSize: 10.5,
                     fontWeight: 700,
@@ -1234,7 +1246,7 @@ export const StatsView: React.FC<StatsViewProps> = ({
               : undefined,
         },
         {
-          name: 'Mood',
+          name: t('ui.stats.tooltip.mood'),
           type: 'line',
           yAxisIndex: 1,
           smooth: 0.3,
@@ -1245,7 +1257,7 @@ export const StatsView: React.FC<StatsViewProps> = ({
         },
       ],
     };
-  }, [activeHabit, tooltipBase, theme]);
+  }, [activeHabit, tooltipBase, theme, t]);
 
   // ---------------- CHART 11: HABIT DOSAGE VS MOOD ----------------
   const habitDosageOption: EChartsCoreOption = useMemo(() => {
@@ -1261,7 +1273,7 @@ export const StatsView: React.FC<StatsViewProps> = ({
           const idx = (items[0] as { dataIndex?: number })?.dataIndex ?? 0;
           const b = buckets[idx];
           if (!b) return '';
-          return `<b>${escapeHtml(b.label)}</b><br/>Avg Mood: <b>${b.avgMood.toFixed(2)}</b> / 5<br/>Days: <b>${b.count}</b>`;
+          return `<b>${escapeHtml(b.label)}</b><br/>${escapeHtml(t('ui.stats.tooltip.avgMood'))}: <b>${b.avgMood.toFixed(2)}</b> / 5<br/>${escapeHtml(t('ui.stats.tooltip.days'))}: <b>${b.count}</b>`;
         },
       },
       grid: { top: 24, left: 36, right: 16, bottom: 30 },
@@ -1304,7 +1316,7 @@ export const StatsView: React.FC<StatsViewProps> = ({
         },
       ],
     };
-  }, [activeHabit, tooltipBase, theme, moodHexColors]);
+  }, [activeHabit, tooltipBase, theme, moodHexColors, t]);
 
   // ---------------- CHART 12: BIOMETRICS TIMELINE + MOOD OVERLAY ----------------
   const biometricTimelineOption: EChartsCoreOption = useMemo(() => {
@@ -1320,12 +1332,12 @@ export const StatsView: React.FC<StatsViewProps> = ({
           const d = days[idx];
           if (!d) return '';
           const lines = [
-            `<b>${escapeHtml(d.date)}</b> (${d.sampleCount} samples)`,
-            `Resting (p10): <b>${d.restingBpm} bpm</b>`,
-            `Avg: <b>${d.avgBpm.toFixed(1)} bpm</b> · Peak: <b>${d.maxBpm} bpm</b>`,
+            `<b>${escapeHtml(d.date)}</b> (${escapeHtml(t('ui.stats.tooltip.samplesCount', { count: d.sampleCount }))})`,
+            `${escapeHtml(t('ui.stats.tooltip.restingP10'))}: <b>${d.restingBpm} bpm</b>`,
+            `${escapeHtml(t('ui.stats.tooltip.avgShortCapital'))}: <b>${d.avgBpm.toFixed(1)} bpm</b> · ${escapeHtml(t('ui.stats.tooltip.peak'))}: <b>${d.maxBpm} bpm</b>`,
           ];
           if (d.mood !== null) {
-            lines.push(`Mood: <b>${d.mood}/5 (${escapeHtml(MOOD_LABELS[d.mood] || '')})</b>`);
+            lines.push(`${escapeHtml(t('ui.stats.tooltip.mood'))}: <b>${d.mood}/5 (${escapeHtml(getMoodLabel(d.mood, t))})</b>`);
           }
           return lines.join('<br/>');
         },
@@ -1349,7 +1361,7 @@ export const StatsView: React.FC<StatsViewProps> = ({
         },
         {
           type: 'value',
-          name: 'Mood',
+          name: t('ui.stats.tooltip.mood'),
           min: 1,
           max: 5,
           interval: 1,
@@ -1373,7 +1385,7 @@ export const StatsView: React.FC<StatsViewProps> = ({
         : undefined,
       series: [
         {
-          name: 'Max BPM',
+          name: t('ui.stats.series.maxBpm'),
           type: 'line',
           smooth: 0.3,
           symbol: 'none',
@@ -1381,7 +1393,7 @@ export const StatsView: React.FC<StatsViewProps> = ({
           data: days.map((d) => d.maxBpm),
         },
         {
-          name: 'Avg BPM',
+          name: t('ui.stats.series.avgBpm'),
           type: 'line',
           smooth: 0.3,
           symbolSize: 5,
@@ -1390,7 +1402,7 @@ export const StatsView: React.FC<StatsViewProps> = ({
           data: days.map((d) => ({ value: d.avgBpm, date: d.date })),
         },
         {
-          name: 'Resting BPM',
+          name: t('ui.stats.series.restingBpm'),
           type: 'line',
           smooth: 0.3,
           symbolSize: 5,
@@ -1399,7 +1411,7 @@ export const StatsView: React.FC<StatsViewProps> = ({
           data: days.map((d) => ({ value: d.restingBpm, date: d.date })),
         },
         {
-          name: 'Mood',
+          name: t('ui.stats.tooltip.mood'),
           type: 'scatter',
           yAxisIndex: 1,
           symbolSize: 9,
@@ -1415,21 +1427,21 @@ export const StatsView: React.FC<StatsViewProps> = ({
         },
       ],
     };
-  }, [biometricStats.dailyJoined, tooltipBase, theme, moodHexColors]);
+  }, [biometricStats.dailyJoined, tooltipBase, theme, moodHexColors, t]);
 
   // ---------------- CHART 13: BPM VS MOOD SCATTER + TRENDLINE ----------------
   const bpmScatterData =
     bpmMetric === 'resting' ? biometricStats.restingVsMood : biometricStats.avgVsMood;
 
   const bpmScatterOption: EChartsCoreOption = useMemo(() => {
-    const label = bpmMetric === 'resting' ? 'Resting BPM' : 'Avg BPM';
+    const label = bpmMetric === 'resting' ? t('ui.stats.series.restingBpm') : t('ui.stats.series.avgBpm');
     return {
       tooltip: {
         ...tooltipBase,
         formatter: (raw: unknown) => {
           const rec = (raw as { data?: { date?: string; value?: [number, number] } })?.data;
           if (!rec?.value) return '';
-          return `<b>${escapeHtml(rec.date || '')}</b><br/>${escapeHtml(label)}: <b>${rec.value[0]} bpm</b><br/>Mood: <b>${rec.value[1]}/5</b>`;
+          return `<b>${escapeHtml(rec.date || '')}</b><br/>${escapeHtml(label)}: <b>${rec.value[0]} bpm</b><br/>${escapeHtml(t('ui.stats.tooltip.mood'))}: <b>${rec.value[1]}/5</b>`;
         },
       },
       grid: { top: 24, left: 42, right: 20, bottom: 38 },
@@ -1444,7 +1456,7 @@ export const StatsView: React.FC<StatsViewProps> = ({
         splitLine: { lineStyle: { color: theme.outlineVariant, opacity: 0.35, type: 'dashed' } },
       },
       yAxis: {
-        name: 'Mood',
+        name: t('ui.stats.tooltip.mood'),
         type: 'value',
         min: 1,
         max: 5,
@@ -1455,7 +1467,7 @@ export const StatsView: React.FC<StatsViewProps> = ({
       },
       series: [
         {
-          name: 'Days',
+          name: t('ui.stats.tooltip.days'),
           type: 'scatter',
           symbolSize: 10,
           data: bpmScatterData.points.map((pt) => ({
@@ -1470,7 +1482,7 @@ export const StatsView: React.FC<StatsViewProps> = ({
         ...(bpmScatterData.regression
           ? [
               {
-                name: 'Trend',
+                name: t('ui.stats.series.trend'),
                 type: 'line',
                 symbol: 'none',
                 silent: true,
@@ -1481,7 +1493,7 @@ export const StatsView: React.FC<StatsViewProps> = ({
           : []),
       ],
     };
-  }, [bpmMetric, bpmScatterData, tooltipBase, theme, moodHexColors]);
+  }, [bpmMetric, bpmScatterData, tooltipBase, theme, moodHexColors, t]);
 
   // ---------------- CHART 14: DAILY HR ZONES STACKED BAR ----------------
   const hrZonesOption: EChartsCoreOption = useMemo(() => {
@@ -1509,28 +1521,28 @@ export const StatsView: React.FC<StatsViewProps> = ({
       },
       series: [
         {
-          name: 'Resting (<95)',
+          name: t('ui.stats.series.zoneResting'),
           type: 'bar',
           stack: 'zones',
           itemStyle: { color: '#66bb6a' },
           data: days.map((d) => d.zoneRestingMin),
         },
         {
-          name: 'Light (95–119)',
+          name: t('ui.stats.series.zoneLight'),
           type: 'bar',
           stack: 'zones',
           itemStyle: { color: '#9ccc65' },
           data: days.map((d) => d.zoneLightMin),
         },
         {
-          name: 'Cardio (120–144)',
+          name: t('ui.stats.series.zoneCardio'),
           type: 'bar',
           stack: 'zones',
           itemStyle: { color: '#ffa726' },
           data: days.map((d) => d.zoneCardioMin),
         },
         {
-          name: 'Peak (145+)',
+          name: t('ui.stats.series.zonePeak'),
           type: 'bar',
           stack: 'zones',
           itemStyle: { color: '#ef5350', borderRadius: [4, 4, 0, 0] },
@@ -1538,7 +1550,7 @@ export const StatsView: React.FC<StatsViewProps> = ({
         },
       ],
     };
-  }, [biometricStats.dailyJoined, tooltipBase, theme]);
+  }, [biometricStats.dailyJoined, tooltipBase, theme, t]);
 
   // ---------------- CHART 15: TIME-OF-DAY MOOD CURVE ----------------
   const timeOfDayOption: EChartsCoreOption = useMemo(() => {
@@ -1553,7 +1565,7 @@ export const StatsView: React.FC<StatsViewProps> = ({
           const idx = (items[0] as { dataIndex?: number })?.dataIndex ?? 0;
           const b = buckets[idx];
           if (!b) return '';
-          return `<b>${escapeHtml(b.label)}</b> (${escapeHtml(b.rangeLabel)})<br/>Avg Mood: <b>${b.avgMood !== null ? b.avgMood.toFixed(2) : '—'}</b> / 5<br/>Check-ins: <b>${b.count}</b>`;
+          return `<b>${escapeHtml(b.label)}</b> (${escapeHtml(b.rangeLabel)})<br/>${escapeHtml(t('ui.stats.tooltip.avgMood'))}: <b>${b.avgMood !== null ? b.avgMood.toFixed(2) : '—'}</b> / 5<br/>${escapeHtml(t('ui.stats.tooltip.checkins'))}: <b>${b.count}</b>`;
         },
       },
       grid: { top: 24, left: 36, right: 16, bottom: 32 },
@@ -1599,7 +1611,7 @@ export const StatsView: React.FC<StatsViewProps> = ({
         },
       ],
     };
-  }, [timeOfDayCurve.buckets, tooltipBase, theme, moodHexColors]);
+  }, [timeOfDayCurve.buckets, tooltipBase, theme, moodHexColors, t]);
 
   // ---------------- CHART 16: HABIT × HABIT & BIOMETRIC CORRELATION MATRIX ----------------
   const corrMatrixOption: EChartsCoreOption = useMemo(() => {
@@ -1613,9 +1625,9 @@ export const StatsView: React.FC<StatsViewProps> = ({
           if (!c) return '';
           const rowName = escapeHtml(labels[c.row] || '');
           const colName = escapeHtml(labels[c.col] || '');
-          const relMeta = reliabilityBadgeMeta(c.reliability);
+          const relMeta = reliabilityBadgeMeta(c.reliability, t);
           const rStr = c.r !== null ? `${c.r >= 0 ? '+' : ''}${c.r.toFixed(2)}` : '—';
-          return `<b>${rowName} × ${colName}</b><br/>Pearson r: <b>${rStr}</b> (${escapeHtml(formatPValue(c.pValue))})<br/>Matched days: <b>${c.n}</b> · ${escapeHtml(relMeta.label)}`;
+          return `<b>${rowName} × ${colName}</b><br/>Pearson r: <b>${rStr}</b> (${escapeHtml(formatPValue(c.pValue))})<br/>${escapeHtml(t('ui.stats.tooltip.matchedDays'))}: <b>${c.n}</b> · ${escapeHtml(relMeta.label)}`;
         },
       },
       grid: { top: 14, left: 94, right: 20, bottom: 54 },
@@ -1673,7 +1685,7 @@ export const StatsView: React.FC<StatsViewProps> = ({
         },
       ],
     };
-  }, [corrMatrix, tooltipBase, theme]);
+  }, [corrMatrix, tooltipBase, theme, t]);
 
   // ---------------- CHART 17: HRV (RMSSD) × MOOD TIMELINE ----------------
   const hrvTimelineOption: EChartsCoreOption = useMemo(() => {
@@ -1693,7 +1705,7 @@ export const StatsView: React.FC<StatsViewProps> = ({
             `HRV (RMSSD): <b>${pt.hrvMs.toFixed(1)} ms</b>`,
           ];
           if (pt.mood !== null) {
-            lines.push(`Mood: <b>${pt.mood}/5 (${escapeHtml(MOOD_LABELS[pt.mood] || '')})</b>`);
+            lines.push(`${escapeHtml(t('ui.stats.tooltip.mood'))}: <b>${pt.mood}/5 (${escapeHtml(getMoodLabel(pt.mood, t))})</b>`);
           }
           return lines.join('<br/>');
         },
@@ -1717,7 +1729,7 @@ export const StatsView: React.FC<StatsViewProps> = ({
         },
         {
           type: 'value',
-          name: 'Mood',
+          name: t('ui.stats.tooltip.mood'),
           min: 1,
           max: 5,
           interval: 1,
@@ -1750,7 +1762,7 @@ export const StatsView: React.FC<StatsViewProps> = ({
           data: rows.map((r) => ({ value: r.hrvMs, date: r.date })),
         },
         {
-          name: 'Mood',
+          name: t('ui.stats.tooltip.mood'),
           type: 'scatter',
           yAxisIndex: 1,
           symbolSize: 9,
@@ -1766,7 +1778,7 @@ export const StatsView: React.FC<StatsViewProps> = ({
         },
       ],
     };
-  }, [healthInsights.hrvTimeline, tooltipBase, theme, moodHexColors]);
+  }, [healthInsights.hrvTimeline, tooltipBase, theme, moodHexColors, t]);
 
   // ---------------- CHART 18 & 19: SLEEP × MOOD & STEPS × MOOD SCATTERS ----------------
   const buildHealthScatterOption = (
@@ -1782,7 +1794,7 @@ export const StatsView: React.FC<StatsViewProps> = ({
       formatter: (raw: unknown) => {
         const rec = (raw as { data?: { date?: string; value?: [number, number] } })?.data;
         if (!rec?.value) return '';
-        return `<b>${escapeHtml(rec.date || '')}</b><br/>${escapeHtml(metricName)}: <b>${rec.value[0]} ${escapeHtml(unitLabel)}</b><br/>Mood: <b>${rec.value[1]}/5</b>`;
+        return `<b>${escapeHtml(rec.date || '')}</b><br/>${escapeHtml(metricName)}: <b>${rec.value[0]} ${escapeHtml(unitLabel)}</b><br/>${escapeHtml(t('ui.stats.tooltip.mood'))}: <b>${rec.value[1]}/5</b>`;
       },
     },
     grid: { top: 22, left: 42, right: 18, bottom: 38 },
@@ -1797,7 +1809,7 @@ export const StatsView: React.FC<StatsViewProps> = ({
       splitLine: { lineStyle: { color: theme.outlineVariant, opacity: 0.35, type: 'dashed' } },
     },
     yAxis: {
-      name: 'Mood',
+      name: t('ui.stats.tooltip.mood'),
       type: 'value',
       min: 1,
       max: 5,
@@ -1808,7 +1820,7 @@ export const StatsView: React.FC<StatsViewProps> = ({
     },
     series: [
       {
-        name: 'Days',
+        name: t('ui.stats.tooltip.days'),
         type: 'scatter',
         symbolSize: 10,
         data: data.points.map((pt) => ({
@@ -1823,7 +1835,7 @@ export const StatsView: React.FC<StatsViewProps> = ({
       ...(data.regression
         ? [
             {
-              name: 'Trend',
+              name: t('ui.stats.series.trend'),
               type: 'line',
               symbol: 'none',
               silent: true,
@@ -1836,13 +1848,13 @@ export const StatsView: React.FC<StatsViewProps> = ({
   });
 
   const sleepScatterOption = useMemo(
-    () => buildHealthScatterOption('Sleep', 'h', healthInsights.sleepVsMood),
-    [healthInsights.sleepVsMood, tooltipBase, theme, moodHexColors],
+    () => buildHealthScatterOption(t('defaultCategories.sleep'), 'h', healthInsights.sleepVsMood),
+    [healthInsights.sleepVsMood, tooltipBase, theme, moodHexColors, t],
   );
 
   const stepsScatterOption = useMemo(
-    () => buildHealthScatterOption('Steps', 'steps', healthInsights.stepsVsMood),
-    [healthInsights.stepsVsMood, tooltipBase, theme, moodHexColors],
+    () => buildHealthScatterOption(t('ui.stats.stepsLabel'), t('ui.stats.stepsUnit'), healthInsights.stepsVsMood),
+    [healthInsights.stepsVsMood, tooltipBase, theme, moodHexColors, t],
   );
 
   return (
@@ -1861,7 +1873,7 @@ export const StatsView: React.FC<StatsViewProps> = ({
           <div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
               <h2 style={{ margin: 0, fontSize: 18, fontWeight: 700 }}>
-                Statistics &amp; Insights
+                {t('ui.stats.title')}
               </h2>
               <span
                 className="m3-status-pill"
@@ -1870,7 +1882,7 @@ export const StatsView: React.FC<StatsViewProps> = ({
                   color: 'var(--md-sys-color-on-surface-variant)',
                 }}
               >
-                {overview.totalLogs} logged day{overview.totalLogs === 1 ? '' : 's'}
+                {t('ui.stats.loggedDaysCount', { count: overview.totalLogs })}
               </span>
               {parsedFilter.kind !== 'all' && (
                 <button
@@ -1878,9 +1890,9 @@ export const StatsView: React.FC<StatsViewProps> = ({
                   className="m3-chip selected"
                   style={{ padding: '3px 10px', fontSize: 11.5 }}
                   onClick={() => setFilterValue('all')}
-                  title="Clear active filter"
+                  title={t('ui.stats.clearFilter')}
                 >
-                  Filter:{' '}
+                  {t('ui.stats.filterPrefix')}{' '}
                   {parsedFilter.kind === 'category'
                     ? parsedFilter.label
                     : parsedFilter.value}
@@ -1891,13 +1903,13 @@ export const StatsView: React.FC<StatsViewProps> = ({
               )}
             </div>
             <p className="m3-section-subtitle" style={{ marginTop: 3 }}>
-              Rolling trends, mood drivers, next-day carryover, habit dosage, and biometric correlations.
+              {t('ui.stats.subtitle')}
             </p>
           </div>
 
           <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
             {/* Date Range Segmented Bar */}
-            <div className="segmented-group" role="group" aria-label="Time range">
+            <div className="segmented-group" role="group" aria-label={t('ui.stats.timeRangeAria')}>
               {(['30d', '90d', '1y', 'all'] as const).map((r) => (
                 <button
                   key={r}
@@ -1905,40 +1917,40 @@ export const StatsView: React.FC<StatsViewProps> = ({
                   className={`segmented-btn ${timeRange === r ? 'active' : ''}`}
                   onClick={() => setTimeRange(r)}
                 >
-                  {r.toUpperCase()}
+                  {t(`ui.stats.range.${r}`)}
                 </button>
               ))}
             </div>
 
             {/* Category / Tag / Emotion Filter */}
             <select
-              aria-label="Filter statistics by category, tag, or emotion"
+              aria-label={t('ui.stats.filterSelectAria')}
               value={filterValue}
               onChange={(e) => setFilterValue(e.target.value)}
               className="m3-select"
               style={{ width: 'auto', minWidth: 164, padding: '7px 10px', fontSize: 12.5 }}
             >
-              <option value="all">All Entries</option>
+              <option value="all">{t('ui.stats.allEntries')}</option>
               {filterOptions.categories.length > 0 && (
-                <optgroup label="Categories">
+                <optgroup label={t('ui.stats.optgroupCategories')}>
                   {filterOptions.categories.map((c) => (
                     <option key={c.id} value={`cat::${c.id}`}>
-                      {c.name}
+                      {getLocalizedCategoryName(c.name, t)}
                     </option>
                   ))}
                 </optgroup>
               )}
               {filterOptions.tags.length > 0 && (
-                <optgroup label="Activities & Tags">
-                  {filterOptions.tags.map((t) => (
-                    <option key={t} value={`tag::${t}`}>
-                      {t}
+                <optgroup label={t('ui.stats.optgroupActivities')}>
+                  {filterOptions.tags.map((tagName) => (
+                    <option key={tagName} value={`tag::${tagName}`}>
+                      {tagName}
                     </option>
                   ))}
                 </optgroup>
               )}
               {filterOptions.emotions.length > 0 && (
-                <optgroup label="Emotions">
+                <optgroup label={t('ui.stats.optgroupEmotions')}>
                   {filterOptions.emotions.map((em) => (
                     <option key={em} value={`emo::${em}`}>
                       {em}
@@ -1955,7 +1967,7 @@ export const StatsView: React.FC<StatsViewProps> = ({
               style={{ padding: '7px 11px', fontSize: 12 }}
               onClick={handleExportCsv}
               disabled={filteredEntries.length === 0}
-              title="Export filtered daily analytics as CSV"
+              title={t('ui.stats.exportCsvTitle')}
             >
               <span className="material-symbols-rounded" style={{ fontSize: 16 }}>
                 table_view
@@ -1968,7 +1980,7 @@ export const StatsView: React.FC<StatsViewProps> = ({
               style={{ padding: '7px 11px', fontSize: 12 }}
               onClick={handleExportJson}
               disabled={filteredEntries.length === 0}
-              title="Export filtered analytics summary as JSON"
+              title={t('ui.stats.exportJsonTitle')}
             >
               <span className="material-symbols-rounded" style={{ fontSize: 16 }}>
                 data_object
@@ -1982,13 +1994,13 @@ export const StatsView: React.FC<StatsViewProps> = ({
       {/* 4 M3 Segmented Sub-Tabs */}
       <div className="subtab-bar-wrap">
         <div className="subtab-scroll">
-          <div className="segmented-group" role="tablist" aria-label="Statistics sections">
+          <div className="segmented-group" role="tablist" aria-label={t('ui.stats.sectionsAria')}>
             {(
               [
-                { id: 'overview', label: 'Overview', icon: 'dashboard' },
-                { id: 'trends', label: 'Trends & Calendar', icon: 'calendar_view_month' },
-                { id: 'drivers', label: 'Drivers & Correlations', icon: 'hub' },
-                { id: 'habits', label: 'Habits & Biometrics', icon: 'ecg_heart' },
+                { id: 'overview', label: t('ui.stats.tabs.overview'), icon: 'dashboard' },
+                { id: 'trends', label: t('ui.stats.tabs.trends'), icon: 'calendar_view_month' },
+                { id: 'drivers', label: t('ui.stats.tabs.drivers'), icon: 'hub' },
+                { id: 'habits', label: t('ui.stats.tabs.habits'), icon: 'ecg_heart' },
               ] as const
             ).map((tab) => (
               <button
@@ -2010,7 +2022,7 @@ export const StatsView: React.FC<StatsViewProps> = ({
 
         {onSelectDate && (
           <span style={{ fontSize: 12, color: 'var(--md-sys-color-outline)' }}>
-            Tip: Click any dated chart point or heatmap cell to inspect that day.
+            {t('ui.stats.inspectTip')}
           </span>
         )}
       </div>
@@ -2047,7 +2059,9 @@ export const StatsView: React.FC<StatsViewProps> = ({
                     auto_awesome
                   </span>
                   <h3 style={{ margin: 0, fontSize: 15.5, fontWeight: 700 }}>
-                    {recapDigest.period === 'weekly' ? 'Weekly' : 'Monthly'} Recap Digest
+                    {recapDigest.period === 'weekly'
+                      ? t('ui.stats.recap.weeklyTitle')
+                      : t('ui.stats.recap.monthlyTitle')}
                   </h3>
                   <span
                     className="m3-status-pill"
@@ -2056,17 +2070,17 @@ export const StatsView: React.FC<StatsViewProps> = ({
                       color: 'var(--md-sys-color-on-surface-variant)',
                     }}
                   >
-                    100% On-Device · Zero-Knowledge
+                    {t('ui.stats.recap.onDeviceBadge')}
                   </span>
                 </div>
-                <div className="segmented-group" role="group" aria-label="Recap digest period">
+                <div className="segmented-group" role="group" aria-label={t('ui.stats.recap.periodAria')}>
                   <button
                     type="button"
                     className={`segmented-btn ${digestPeriod === 'weekly' ? 'active' : ''}`}
                     style={{ padding: '4px 10px', fontSize: 11.5 }}
                     onClick={() => setDigestPeriod('weekly')}
                   >
-                    Weekly
+                    {t('ui.stats.recap.weeklyBtn')}
                   </button>
                   <button
                     type="button"
@@ -2074,7 +2088,7 @@ export const StatsView: React.FC<StatsViewProps> = ({
                     style={{ padding: '4px 10px', fontSize: 11.5 }}
                     onClick={() => setDigestPeriod('monthly')}
                   >
-                    Monthly
+                    {t('ui.stats.recap.monthlyBtn')}
                   </button>
                 </div>
               </div>
@@ -2110,7 +2124,7 @@ export const StatsView: React.FC<StatsViewProps> = ({
                 <span className="material-symbols-rounded" style={{ fontSize: 15, color: 'var(--md-sys-color-primary)' }}>
                   analytics
                 </span>
-                Average Mood
+                {t('ui.stats.kpi.avgMood')}
               </span>
               <div className="m3-stat-tile-value">
                 {overview.totalLogs > 0 ? overview.avgMood.toFixed(2) : '—'}
@@ -2129,8 +2143,8 @@ export const StatsView: React.FC<StatsViewProps> = ({
                 }}
               >
                 {overview.moodDelta !== null
-                  ? `${formatDeltaBadge(overview.moodDelta)} vs prior ${timeRange}`
-                  : 'All-time baseline'}
+                  ? t('ui.stats.kpi.vsPrior', { delta: formatDeltaBadge(overview.moodDelta), range: t(`ui.stats.range.${timeRange}`) })
+                  : t('ui.stats.kpi.allTimeBaseline')}
               </span>
             </div>
 
@@ -2139,14 +2153,14 @@ export const StatsView: React.FC<StatsViewProps> = ({
                 <span className="material-symbols-rounded" style={{ fontSize: 15, color: '#ffa726' }}>
                   local_fire_department
                 </span>
-                Current Streak
+                {t('ui.stats.kpi.currentStreak')}
               </span>
               <div className="m3-stat-tile-value">
                 {overview.currentStreak}
-                <span className="m3-stat-tile-unit">days</span>
+                <span className="m3-stat-tile-unit">{t('ui.stats.kpi.daysUnit')}</span>
               </div>
               <span style={{ fontSize: 11.5, color: 'var(--md-sys-color-outline)' }}>
-                Best streak: {overview.bestStreak}d
+                {t('ui.stats.kpi.bestStreak', { count: overview.bestStreak })}
               </span>
             </div>
 
@@ -2155,14 +2169,14 @@ export const StatsView: React.FC<StatsViewProps> = ({
                 <span className="material-symbols-rounded" style={{ fontSize: 15, color: '#66bb6a' }}>
                   event_available
                 </span>
-                Consistency
+                {t('ui.stats.kpi.consistency')}
               </span>
               <div className="m3-stat-tile-value">
                 {Math.round(overview.consistencyPct)}
                 <span className="m3-stat-tile-unit">%</span>
               </div>
               <span style={{ fontSize: 11.5, color: 'var(--md-sys-color-outline)' }}>
-                {overview.totalLogs} of {rangeSlice.spanDays} days
+                {t('ui.stats.kpi.ofDays', { logged: overview.totalLogs, total: rangeSlice.spanDays })}
               </span>
             </div>
 
@@ -2171,7 +2185,7 @@ export const StatsView: React.FC<StatsViewProps> = ({
                 <span className="material-symbols-rounded" style={{ fontSize: 15, color: '#e5bad8' }}>
                   show_chart
                 </span>
-                Mood Volatility
+                {t('ui.stats.kpi.moodVolatility')}
               </span>
               <div className="m3-stat-tile-value">
                 {overview.totalLogs > 1 ? overview.moodStdDev.toFixed(2) : '—'}
@@ -2179,8 +2193,8 @@ export const StatsView: React.FC<StatsViewProps> = ({
               </div>
               <span style={{ fontSize: 11.5, color: 'var(--md-sys-color-outline)' }}>
                 {overview.avgIntraDaySwing !== null
-                  ? `Intra-day spread: ${overview.avgIntraDaySwing.toFixed(1)}`
-                  : 'Lower = steadier'}
+                  ? t('ui.stats.kpi.intraDaySpread', { val: overview.avgIntraDaySwing.toFixed(1) })
+                  : t('ui.stats.kpi.lowerSteadier')}
               </span>
             </div>
 
@@ -2189,7 +2203,7 @@ export const StatsView: React.FC<StatsViewProps> = ({
                 <span className="material-symbols-rounded" style={{ fontSize: 15, color: '#ef5350' }}>
                   favorite
                 </span>
-                Avg Daily HR
+                {t('ui.stats.kpi.avgDailyHr')}
               </span>
               <div className="m3-stat-tile-value">
                 {biometricStats.daysWithHr > 0 ? Math.round(biometricStats.avgDailyBpm) : '—'}
@@ -2197,10 +2211,10 @@ export const StatsView: React.FC<StatsViewProps> = ({
               </div>
               <span style={{ fontSize: 11.5, color: 'var(--md-sys-color-outline)' }}>
                 {biometricStats.daysWithHr > 0
-                  ? `Resting: ${Math.round(biometricStats.avgRestingBpm)} bpm`
+                  ? t('ui.stats.kpi.restingHr', { bpm: Math.round(biometricStats.avgRestingBpm) })
                   : hrLoading
-                    ? 'Loading biometrics...'
-                    : 'No HR samples'}
+                    ? t('ui.stats.kpi.loadingBiometrics')
+                    : t('ui.stats.kpi.noHrSamples')}
               </span>
             </div>
           </div>
@@ -2213,17 +2227,17 @@ export const StatsView: React.FC<StatsViewProps> = ({
                   <span className="material-symbols-rounded" style={{ color: 'var(--md-sys-color-primary)', fontSize: 20 }}>
                     monitoring
                   </span>
-                  Mood Trajectory &amp; Moving Averages
+                  {t('ui.stats.overview.trajectoryTitle')}
                 </h3>
                 <p className="m3-section-subtitle">
-                  Daily mood scores overlaid with 7-day and 30-day rolling averages. Drag or scroll to zoom.
+                  {t('ui.stats.overview.trajectorySubtitle')}
                 </p>
               </div>
             </div>
 
             {timeline.length < 2 ? (
               <div className="m3-surface-inset" style={{ textAlign: 'center', fontSize: 13, color: 'var(--md-sys-color-on-surface-variant)' }}>
-                Log at least 2 days in this window to unlock the Mood Trajectory chart.
+                {t('ui.stats.overview.trajectoryEmpty')}
               </div>
             ) : (
               <EChartBox
@@ -2231,7 +2245,7 @@ export const StatsView: React.FC<StatsViewProps> = ({
                 height={295}
                 exportName={`mood-trajectory-${timeRange}`}
                 onPointClick={handleChartPointClick}
-                ariaLabel="Mood trajectory and moving averages chart"
+                ariaLabel={t('ui.stats.overview.trajectoryAria')}
                 resetKey={`${timeRange}-${filterValue}`}
               />
             )}
@@ -2246,9 +2260,9 @@ export const StatsView: React.FC<StatsViewProps> = ({
                     <span className="material-symbols-rounded" style={{ color: 'var(--md-sys-color-primary)', fontSize: 20 }}>
                       donut_large
                     </span>
-                    Mood Distribution
+                    {t('ui.stats.overview.distributionTitle')}
                   </h3>
-                  <p className="m3-section-subtitle">Breakdown across all 5 mood levels</p>
+                  <p className="m3-section-subtitle">{t('ui.stats.overview.distributionSubtitle')}</p>
                 </div>
               </div>
 
@@ -2257,7 +2271,7 @@ export const StatsView: React.FC<StatsViewProps> = ({
                   option={distributionDonutOption}
                   height={180}
                   exportName={`mood-distribution-${timeRange}`}
-                  ariaLabel="Mood distribution donut chart"
+                  ariaLabel={t('ui.stats.overview.distributionAria')}
                 />
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                   {[5, 4, 3, 2, 1].map((s) => {
@@ -2269,7 +2283,7 @@ export const StatsView: React.FC<StatsViewProps> = ({
                         <MoodIcon score={s} palette={palette} size={18} withBadge />
                         <div style={{ flex: 1 }}>
                           <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, fontWeight: 700, marginBottom: 3 }}>
-                            <span>{MOOD_LABELS[s]}</span>
+                            <span>{getMoodLabel(s, t)}</span>
                             <span style={{ fontVariantNumeric: 'tabular-nums' }}>
                               {count} ({pct}%)
                             </span>
@@ -2306,9 +2320,9 @@ export const StatsView: React.FC<StatsViewProps> = ({
                     <span className="material-symbols-rounded" style={{ color: 'var(--md-sys-color-primary)', fontSize: 20 }}>
                       calendar_today
                     </span>
-                    Weekday Profile
+                    {t('ui.stats.overview.weekdayTitle')}
                   </h3>
-                  <p className="m3-section-subtitle">Average mood rhythm across Monday–Sunday</p>
+                  <p className="m3-section-subtitle">{t('ui.stats.overview.weekdaySubtitle')}</p>
                 </div>
                 <div className="segmented-group">
                   <button
@@ -2317,7 +2331,7 @@ export const StatsView: React.FC<StatsViewProps> = ({
                     style={{ padding: '4px 10px', fontSize: 11.5 }}
                     onClick={() => setWeekdayChartMode('bar')}
                   >
-                    Bars
+                    {t('ui.stats.overview.barsBtn')}
                   </button>
                   <button
                     type="button"
@@ -2325,7 +2339,7 @@ export const StatsView: React.FC<StatsViewProps> = ({
                     style={{ padding: '4px 10px', fontSize: 11.5 }}
                     onClick={() => setWeekdayChartMode('radar')}
                   >
-                    Radar
+                    {t('ui.stats.overview.radarBtn')}
                   </button>
                 </div>
               </div>
@@ -2334,7 +2348,7 @@ export const StatsView: React.FC<StatsViewProps> = ({
                 option={weekdayOption}
                 height={215}
                 exportName={`weekday-profile-${weekdayChartMode}`}
-                ariaLabel="Weekday mood profile chart"
+                ariaLabel={t('ui.stats.overview.weekdayAria')}
               />
             </div>
           </div>
@@ -2352,10 +2366,10 @@ export const StatsView: React.FC<StatsViewProps> = ({
                   <span className="material-symbols-rounded" style={{ color: 'var(--md-sys-color-primary)', fontSize: 20 }}>
                     calendar_view_month
                   </span>
-                  Annual Mood Heatmap
+                  {t('ui.stats.trends.heatmapTitle')}
                 </h3>
                 <p className="m3-section-subtitle">
-                  Every logged day colored by your active mood palette. Click any tile to jump to that entry.
+                  {t('ui.stats.trends.heatmapSubtitle')}
                 </p>
               </div>
               <div className="segmented-group">
@@ -2378,7 +2392,7 @@ export const StatsView: React.FC<StatsViewProps> = ({
               height={220}
               exportName={`mood-calendar-heatmap-${selectedYear}`}
               onPointClick={handleChartPointClick}
-              ariaLabel="Annual calendar mood heatmap"
+              ariaLabel={t('ui.stats.trends.heatmapAria')}
             />
           </div>
 
@@ -2391,19 +2405,22 @@ export const StatsView: React.FC<StatsViewProps> = ({
                     <span className="material-symbols-rounded" style={{ color: 'var(--md-sys-color-primary)', fontSize: 20 }}>
                       candlestick_chart
                     </span>
-                    Intra-Day Mood Spread
+                    {t('ui.stats.trends.spreadTitle')}
                   </h3>
                   <p className="m3-section-subtitle">
                     {overview.multiScoreDays > 0
-                      ? `Min–max intra-day swings across ${overview.multiScoreDays} multi-check-in day${overview.multiScoreDays === 1 ? '' : 's'} (avg spread ${overview.avgIntraDaySwing?.toFixed(2)}).`
-                      : 'Add multiple mood check-ins on a day to visualize intra-day swings alongside daily trend.'}
+                      ? t('ui.stats.trends.spreadSubtitle', {
+                          count: overview.multiScoreDays,
+                          avg: overview.avgIntraDaySwing?.toFixed(2),
+                        })
+                      : t('ui.stats.trends.spreadSubtitleEmpty')}
                   </p>
                 </div>
               </div>
 
               {timeline.length < 2 ? (
                 <div className="m3-surface-inset" style={{ textAlign: 'center', fontSize: 13, color: 'var(--md-sys-color-on-surface-variant)' }}>
-                  Need at least 2 logged days to chart intra-day spread.
+                  {t('ui.stats.trends.spreadEmpty')}
                 </div>
               ) : (
                 <EChartBox
@@ -2411,7 +2428,7 @@ export const StatsView: React.FC<StatsViewProps> = ({
                   height={250}
                   exportName={`intraday-volatility-${timeRange}`}
                   onPointClick={handleChartPointClick}
-                  ariaLabel="Intra-day mood spread chart"
+                  ariaLabel={t('ui.stats.trends.spreadAria')}
                 />
               )}
             </div>
@@ -2424,10 +2441,10 @@ export const StatsView: React.FC<StatsViewProps> = ({
                     <span className="material-symbols-rounded" style={{ color: 'var(--md-sys-color-primary)', fontSize: 20 }}>
                       grid_on
                     </span>
-                    Weekday × Mood Matrix
+                    {t('ui.stats.trends.weekdayMatrixTitle')}
                   </h3>
                   <p className="m3-section-subtitle">
-                    Frequency of each mood score (1–5) by day of the week.
+                    {t('ui.stats.trends.weekdayMatrixSubtitle')}
                   </p>
                 </div>
               </div>
@@ -2436,7 +2453,7 @@ export const StatsView: React.FC<StatsViewProps> = ({
                 option={weekdayMatrixOption}
                 height={250}
                 exportName={`weekday-mood-matrix-${timeRange}`}
-                ariaLabel="Weekday by mood score frequency heatmap"
+                ariaLabel={t('ui.stats.trends.weekdayMatrixAria')}
               />
             </div>
           </div>
@@ -2449,27 +2466,26 @@ export const StatsView: React.FC<StatsViewProps> = ({
                   <span className="material-symbols-rounded" style={{ color: 'var(--md-sys-color-primary)', fontSize: 20 }}>
                     schedule
                   </span>
-                  Time-of-Day Mood Curve
+                  {t('ui.stats.trends.todTitle')}
                 </h3>
                 <p className="m3-section-subtitle">
-                  Average mood across Morning, Afternoon, Evening, and Night from timestamped check-ins
                   {timeOfDayCurve.totalTimestamped > 0
-                    ? ` (${timeOfDayCurve.totalTimestamped} timestamped check-ins).`
-                    : '.'}
+                    ? t('ui.stats.trends.todSubtitleWithCount', { count: timeOfDayCurve.totalTimestamped })
+                    : t('ui.stats.trends.todSubtitle')}
                 </p>
               </div>
             </div>
 
             {timeOfDayCurve.totalTimestamped === 0 ? (
               <div className="m3-surface-inset" style={{ textAlign: 'center', fontSize: 13, color: 'var(--md-sys-color-on-surface-variant)' }}>
-                Log timestamped mood check-ins to unlock your circadian Morning–Night mood curve.
+                {t('ui.stats.trends.todEmpty')}
               </div>
             ) : (
               <EChartBox
                 option={timeOfDayOption}
                 height={240}
                 exportName={`time-of-day-mood-${timeRange}`}
-                ariaLabel="Time-of-day mood curve chart"
+                ariaLabel={t('ui.stats.trends.todAria')}
               />
             )}
           </div>
@@ -2492,14 +2508,14 @@ export const StatsView: React.FC<StatsViewProps> = ({
             }}
           >
             <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 10 }}>
-              <div className="segmented-group" role="group" aria-label="Impact timing mode">
+              <div className="segmented-group" role="group" aria-label={t('ui.stats.drivers.impactModeAria')}>
                 <button
                   type="button"
                   className={`segmented-btn ${impactMode === 'same_day' ? 'active' : ''}`}
                   style={{ padding: '5px 11px', fontSize: 12 }}
                   onClick={() => setImpactMode('same_day')}
                 >
-                  Same-Day Impact
+                  {t('ui.stats.drivers.sameDayImpact')}
                 </button>
                 <button
                   type="button"
@@ -2507,16 +2523,16 @@ export const StatsView: React.FC<StatsViewProps> = ({
                   style={{ padding: '5px 11px', fontSize: 12 }}
                   onClick={() => setImpactMode('next_day')}
                 >
-                  Next-Day Carryover (Lag-1)
+                  {t('ui.stats.drivers.nextDayCarryover')}
                 </button>
               </div>
 
-              <div className="segmented-group" role="group" aria-label="Driver scope">
+              <div className="segmented-group" role="group" aria-label={t('ui.stats.drivers.driverScopeAria')}>
                 {(
                   [
-                    { id: 'all', label: 'All' },
-                    { id: 'tags', label: 'Activities' },
-                    { id: 'emotions', label: 'Emotions' },
+                    { id: 'all', label: t('ui.stats.drivers.scopeAll') },
+                    { id: 'tags', label: t('defaultCategories.activities') },
+                    { id: 'emotions', label: t('defaultCategories.emotions') },
                   ] as const
                 ).map((s) => (
                   <button
@@ -2534,9 +2550,9 @@ export const StatsView: React.FC<StatsViewProps> = ({
 
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
               <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--md-sys-color-on-surface-variant)' }}>
-                Min samples:
+                {t('ui.stats.drivers.minSamples')}
               </span>
-              <div className="segmented-group" role="group" aria-label="Minimum samples">
+              <div className="segmented-group" role="group" aria-label={t('ui.stats.drivers.minSamplesAria')}>
                 {[1, 2, 3, 5].map((n) => (
                   <button
                     key={n}
@@ -2562,25 +2578,25 @@ export const StatsView: React.FC<StatsViewProps> = ({
                       align_horizontal_center
                     </span>
                     {impactMode === 'same_day'
-                      ? 'Mood Boosters & Drainers'
-                      : 'Next-Day Carryover Impact'}
+                      ? t('ui.stats.drivers.boostersTitle')
+                      : t('ui.stats.drivers.carryoverTitle')}
                   </h3>
                   <p className="m3-section-subtitle">
-                    Delta from baseline ({overview.avgMood.toFixed(2)}) for tags &amp; emotions with n ≥ {minSamples}. Low-sample (n &lt; 7) bars are visually muted.
+                    {t('ui.stats.drivers.boostersSubtitle', { avg: overview.avgMood.toFixed(2), min: minSamples })}
                   </p>
                 </div>
               </div>
 
               {sortedDriversForMode.length === 0 ? (
                 <div className="m3-surface-inset" style={{ textAlign: 'center', fontSize: 13, color: 'var(--md-sys-color-on-surface-variant)' }}>
-                  No tags or emotions meet n ≥ {minSamples} in this range. Lower the sample threshold or log more days.
+                  {t('ui.stats.drivers.boostersEmpty', { min: minSamples })}
                 </div>
               ) : (
                 <EChartBox
                   option={driverBarOption}
                   height={320}
                   exportName={`mood-drivers-${impactMode}`}
-                  ariaLabel="Diverging mood impact bar chart"
+                  ariaLabel={t('ui.stats.drivers.boostersAria')}
                 />
               )}
             </div>
@@ -2592,24 +2608,24 @@ export const StatsView: React.FC<StatsViewProps> = ({
                     <span className="material-symbols-rounded" style={{ color: 'var(--md-sys-color-primary)', fontSize: 20 }}>
                       scatter_plot
                     </span>
-                    Same-Day vs. Next-Day Matrix
+                    {t('ui.stats.drivers.lagMatrixTitle')}
                   </h3>
                   <p className="m3-section-subtitle">
-                    Top-right boosts both today &amp; tomorrow; bottom-right feels good today but dips tomorrow.
+                    {t('ui.stats.drivers.lagMatrixSubtitle')}
                   </p>
                 </div>
               </div>
 
               {driverImpacts.filter((d) => d.nextDayDelta !== null).length === 0 ? (
                 <div className="m3-surface-inset" style={{ textAlign: 'center', fontSize: 13, color: 'var(--md-sys-color-on-surface-variant)' }}>
-                  Log consecutive days with tags or emotions to calculate next-day carryover.
+                  {t('ui.stats.drivers.lagMatrixEmpty')}
                 </div>
               ) : (
                 <EChartBox
                   option={lagScatterOption}
                   height={320}
                   exportName={`lag1-carryover-matrix-${timeRange}`}
-                  ariaLabel="Same-day versus next-day carryover scatter plot"
+                  ariaLabel={t('ui.stats.drivers.lagMatrixAria')}
                 />
               )}
             </div>
@@ -2623,24 +2639,24 @@ export const StatsView: React.FC<StatsViewProps> = ({
                   <span className="material-symbols-rounded" style={{ color: 'var(--md-sys-color-primary)', fontSize: 20 }}>
                     account_tree
                   </span>
-                  Activity → Emotion → Mood Flow
+                  {t('ui.stats.drivers.sankeyTitle')}
                 </h3>
                 <p className="m3-section-subtitle">
-                  Traces how your most frequent activities connect to emotions and final mood levels.
+                  {t('ui.stats.drivers.sankeySubtitle')}
                 </p>
               </div>
             </div>
 
             {sankeyData.links.length === 0 ? (
               <div className="m3-surface-inset" style={{ textAlign: 'center', fontSize: 13, color: 'var(--md-sys-color-on-surface-variant)' }}>
-                Log entries containing both activity tags and emotions to generate the Sankey flow diagram.
+                {t('ui.stats.drivers.sankeyEmpty')}
               </div>
             ) : (
               <EChartBox
                 option={sankeyOption}
                 height={320}
                 exportName={`activity-emotion-mood-sankey-${timeRange}`}
-                ariaLabel="Activity to emotion to mood Sankey flow diagram"
+                ariaLabel={t('ui.stats.drivers.sankeyAria')}
               />
             )}
           </div>
@@ -2653,17 +2669,17 @@ export const StatsView: React.FC<StatsViewProps> = ({
                   <span className="material-symbols-rounded" style={{ color: 'var(--md-sys-color-primary)', fontSize: 20 }}>
                     join_inner
                   </span>
-                  Strongest Tag &amp; Emotion Combinations
+                  {t('ui.stats.drivers.pairsTitle')}
                 </h3>
                 <p className="m3-section-subtitle">
-                  Pairs appearing together on at least {Math.max(2, minSamples)} days, ranked by mood impact magnitude.
+                  {t('ui.stats.drivers.pairsSubtitle', { min: Math.max(2, minSamples) })}
                 </p>
               </div>
             </div>
 
             {tagPairs.length === 0 ? (
               <div className="m3-surface-inset" style={{ textAlign: 'center', fontSize: 13, color: 'var(--md-sys-color-on-surface-variant)' }}>
-                Not enough co-occurring pairs yet in this date range.
+                {t('ui.stats.drivers.pairsEmpty')}
               </div>
             ) : (
               <div
@@ -2692,7 +2708,7 @@ export const StatsView: React.FC<StatsViewProps> = ({
                           {item.pair[0]} + {item.pair[1]}
                         </div>
                         <div style={{ fontSize: 11.5, color: 'var(--md-sys-color-outline)', marginTop: 2 }}>
-                          {item.count} days · avg {item.avgMood.toFixed(2)}
+                          {t('ui.stats.drivers.pairMeta', { count: item.count, avg: item.avgMood.toFixed(2) })}
                         </div>
                       </div>
                       <span
@@ -2721,10 +2737,10 @@ export const StatsView: React.FC<StatsViewProps> = ({
                   <span className="material-symbols-rounded" style={{ color: '#2dd4bf', fontSize: 20 }}>
                     trending_up
                   </span>
-                  Mood Recovery &amp; Rebound Model
+                  {t('ui.stats.drivers.recoveryTitle')}
                 </h3>
                 <p className="m3-section-subtitle">
-                  After low days (mood ≤ 2), ranks tags, habits, sleep (≥ 7h), and HRV (≥ 50 ms) that predict rebounding to ≥ 4 within 1–2 days.
+                  {t('ui.stats.drivers.recoverySubtitle')}
                 </p>
               </div>
               {recoveryModel.lowDayCount > 0 && (
@@ -2735,14 +2751,17 @@ export const StatsView: React.FC<StatsViewProps> = ({
                     color: 'var(--md-sys-color-on-surface-variant)',
                   }}
                 >
-                  Baseline rebound: {Math.round(recoveryModel.baselineReboundRate * 100)}% ({recoveryModel.lowDayCount} low days)
+                  {t('ui.stats.drivers.baselineRebound', {
+                    rate: Math.round(recoveryModel.baselineReboundRate * 100),
+                    count: recoveryModel.lowDayCount,
+                  })}
                 </span>
               )}
             </div>
 
             {recoveryModel.predictors.length === 0 ? (
               <div className="m3-surface-inset" style={{ textAlign: 'center', fontSize: 13, color: 'var(--md-sys-color-on-surface-variant)' }}>
-                Not enough low-mood follow-up pairs yet to rank rebound predictors.
+                {t('ui.stats.drivers.recoveryEmpty')}
               </div>
             ) : (
               <div
@@ -2753,7 +2772,7 @@ export const StatsView: React.FC<StatsViewProps> = ({
                 }}
               >
                 {recoveryModel.predictors.slice(0, 8).map((pred) => {
-                  const rel = reliabilityBadgeMeta(pred.reliability);
+                  const rel = reliabilityBadgeMeta(pred.reliability, t);
                   const muted = pred.reliability === 'low_sample';
                   return (
                     <div
@@ -2777,12 +2796,12 @@ export const StatsView: React.FC<StatsViewProps> = ({
                           }}
                         >
                           {pred.liftPct >= 0 ? '+' : ''}
-                          {Math.round(pred.liftPct)}% lift
+                          {t('ui.stats.drivers.liftPct', { pct: Math.round(pred.liftPct) })}
                         </span>
                       </div>
                       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, flexWrap: 'wrap', fontSize: 11.5 }}>
                         <span style={{ color: 'var(--md-sys-color-on-surface-variant)' }}>
-                          Rebound: <b>{Math.round(pred.reboundRate * 100)}%</b> ({pred.rebounds}/{pred.occurrences})
+                          {t('ui.stats.drivers.reboundPrefix')} <b>{Math.round(pred.reboundRate * 100)}%</b> ({pred.rebounds}/{pred.occurrences})
                         </span>
                         <span
                           style={{
@@ -2812,24 +2831,24 @@ export const StatsView: React.FC<StatsViewProps> = ({
                   <span className="material-symbols-rounded" style={{ color: 'var(--md-sys-color-primary)', fontSize: 20 }}>
                     grid_4x4
                   </span>
-                  Habit &amp; Biometric Correlation Matrix
+                  {t('ui.stats.drivers.matrixTitle')}
                 </h3>
                 <p className="m3-section-subtitle">
-                  Pairwise Pearson r across Mood, habits, Sleep, Steps, HRV, and Resting HR (* denotes p &lt; 0.05; low-sample cells muted).
+                  {t('ui.stats.drivers.matrixSubtitle')}
                 </p>
               </div>
             </div>
 
             {corrMatrix.labels.length < 2 ? (
               <div className="m3-surface-inset" style={{ textAlign: 'center', fontSize: 13, color: 'var(--md-sys-color-on-surface-variant)' }}>
-                Track at least one habit or biometric metric alongside mood on 3+ days to generate the correlation matrix.
+                {t('ui.stats.drivers.matrixEmpty')}
               </div>
             ) : (
               <EChartBox
                 option={corrMatrixOption}
                 height={Math.max(260, corrMatrix.labels.length * 44 + 80)}
                 exportName={`correlation-matrix-${timeRange}`}
-                ariaLabel="Habit and biometric correlation matrix heatmap"
+                ariaLabel={t('ui.stats.drivers.matrixAria')}
               />
             )}
           </div>
@@ -2847,10 +2866,10 @@ export const StatsView: React.FC<StatsViewProps> = ({
                   <span className="material-symbols-rounded" style={{ color: 'var(--md-sys-color-primary)', fontSize: 20 }}>
                     checklist
                   </span>
-                  Habit Volume &amp; Dosage Correlation
+                  {t('ui.stats.habits.title')}
                 </h3>
                 <p className="m3-section-subtitle">
-                  Track consistency, streaks, and how habit dosage relates to daily mood.
+                  {t('ui.stats.habits.subtitle')}
                 </p>
               </div>
 
@@ -2863,7 +2882,7 @@ export const StatsView: React.FC<StatsViewProps> = ({
                       className={`m3-chip ${activeHabit?.id === h.id ? 'selected' : ''}`}
                       onClick={() => setSelectedHabitId(h.id)}
                     >
-                      {h.name}
+                      {getLocalizedCategoryName(h.name, t)}
                     </button>
                   ))}
                 </div>
@@ -2872,7 +2891,7 @@ export const StatsView: React.FC<StatsViewProps> = ({
 
             {!activeHabit ? (
               <div className="m3-surface-inset" style={{ textAlign: 'center', fontSize: 13, color: 'var(--md-sys-color-on-surface-variant)' }}>
-                Create a Counter or Duration habit in Settings → Tracking and log entries to unlock habit analytics.
+                {t('ui.stats.habits.empty')}
               </div>
             ) : (
               <>
@@ -2884,37 +2903,39 @@ export const StatsView: React.FC<StatsViewProps> = ({
                   }}
                 >
                   <div className="m3-stat-tile">
-                    <span className="m3-stat-tile-label">Total Volume</span>
+                    <span className="m3-stat-tile-label">{t('ui.stats.habits.totalVolume')}</span>
                     <div className="m3-stat-tile-value" style={{ fontSize: 21 }}>
                       {formatHabitValue(activeHabit.totalValue, activeHabit.type, activeHabit.unit)}
                     </div>
                     <span style={{ fontSize: 11.5, color: 'var(--md-sys-color-outline)' }}>
-                      Avg {formatHabitValue(activeHabit.avgWhenActive, activeHabit.type, activeHabit.unit)} / active day
+                      {t('ui.stats.habits.avgPerActiveDay', {
+                        val: formatHabitValue(activeHabit.avgWhenActive, activeHabit.type, activeHabit.unit),
+                      })}
                     </span>
                   </div>
 
                   <div className="m3-stat-tile">
-                    <span className="m3-stat-tile-label">Completion Rate</span>
+                    <span className="m3-stat-tile-label">{t('ui.stats.habits.completionRate')}</span>
                     <div className="m3-stat-tile-value" style={{ fontSize: 21 }}>
                       {Math.round(activeHabit.completionPct)}%
                     </div>
                     <span style={{ fontSize: 11.5, color: 'var(--md-sys-color-outline)' }}>
-                      {activeHabit.activeDays} active days
+                      {t('ui.stats.habits.activeDaysCount', { count: activeHabit.activeDays })}
                     </span>
                   </div>
 
                   <div className="m3-stat-tile">
-                    <span className="m3-stat-tile-label">Habit Streak</span>
+                    <span className="m3-stat-tile-label">{t('ui.stats.habits.habitStreak')}</span>
                     <div className="m3-stat-tile-value" style={{ fontSize: 21 }}>
-                      {activeHabit.currentStreak}d
+                      {activeHabit.currentStreak}{t('ui.stats.kpi.dayShort')}
                     </div>
                     <span style={{ fontSize: 11.5, color: 'var(--md-sys-color-outline)' }}>
-                      Best: {activeHabit.bestStreak}d
+                      {t('ui.stats.habits.bestStreak', { count: activeHabit.bestStreak })}
                     </span>
                   </div>
 
                   <div className="m3-stat-tile">
-                    <span className="m3-stat-tile-label">Mood Correlation</span>
+                    <span className="m3-stat-tile-label">{t('ui.stats.habits.moodCorrelation')}</span>
                     <div className="m3-stat-tile-value" style={{ fontSize: 21 }}>
                       {activeHabit.moodDelta !== null
                         ? formatDeltaBadge(activeHabit.moodDelta)
@@ -2923,7 +2944,7 @@ export const StatsView: React.FC<StatsViewProps> = ({
                     <span style={{ fontSize: 11.5, color: 'var(--md-sys-color-outline)' }}>
                       {activeHabit.pearsonR !== null
                         ? `r = ${activeHabit.pearsonR >= 0 ? '+' : ''}${activeHabit.pearsonR.toFixed(2)} (${formatPValue(activeHabit.pValue)})`
-                        : 'Log more days for r'}
+                        : t('ui.stats.habits.logMoreForR')}
                     </span>
                     <span
                       style={{
@@ -2931,19 +2952,19 @@ export const StatsView: React.FC<StatsViewProps> = ({
                         marginTop: 2,
                         padding: '1px 7px',
                         borderRadius: 999,
-                        background: reliabilityBadgeMeta(activeHabit.reliability).bg,
-                        color: reliabilityBadgeMeta(activeHabit.reliability).color,
+                        background: reliabilityBadgeMeta(activeHabit.reliability, t).bg,
+                        color: reliabilityBadgeMeta(activeHabit.reliability, t).color,
                         fontSize: 10.5,
                         fontWeight: 700,
                       }}
                     >
-                      {reliabilityBadgeMeta(activeHabit.reliability).label}
+                      {reliabilityBadgeMeta(activeHabit.reliability, t).label}
                     </span>
                   </div>
 
                   {activeHabit.goalCompletionPct !== null && activeHabit.goalValue !== null && (
                     <div className="m3-stat-tile">
-                      <span className="m3-stat-tile-label">Goal Completion</span>
+                      <span className="m3-stat-tile-label">{t('ui.stats.habits.goalCompletion')}</span>
                       <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginTop: 2 }}>
                         <svg width="42" height="42" viewBox="0 0 42 42" aria-hidden="true">
                           <circle
@@ -2971,7 +2992,7 @@ export const StatsView: React.FC<StatsViewProps> = ({
                             {activeHabit.goalCompletionPct}%
                           </div>
                           <span style={{ fontSize: 11, color: 'var(--md-sys-color-outline)' }}>
-                            {activeHabit.goalMetDays} days met goal
+                            {t('ui.stats.habits.daysMetGoal', { count: activeHabit.goalMetDays })}
                           </span>
                         </div>
                       </div>
@@ -2982,27 +3003,27 @@ export const StatsView: React.FC<StatsViewProps> = ({
                 <div className="two-col-grid">
                   <div className="m3-surface-inset">
                     <div style={{ fontWeight: 700, fontSize: 13.5, marginBottom: 8 }}>
-                      Daily {activeHabit.name} vs. Mood
+                      {t('ui.stats.habits.dailyVsMood', { name: getLocalizedCategoryName(activeHabit.name, t) })}
                     </div>
                     <EChartBox
                       option={habitTimelineOption}
                       height={250}
                       exportName={`habit-${activeHabit.name.toLowerCase().replace(/\s+/g, '-')}-trend`}
                       onPointClick={handleChartPointClick}
-                      ariaLabel="Habit daily volume and mood overlay chart"
+                      ariaLabel={t('ui.stats.habits.dailyVsMoodAria')}
                       resetKey={`${timeRange}-${activeHabit.id}`}
                     />
                   </div>
 
                   <div className="m3-surface-inset">
                     <div style={{ fontWeight: 700, fontSize: 13.5, marginBottom: 8 }}>
-                      Dosage Tier vs. Average Mood
+                      {t('ui.stats.habits.dosageTitle')}
                     </div>
                     <EChartBox
                       option={habitDosageOption}
                       height={250}
                       exportName={`habit-${activeHabit.name.toLowerCase().replace(/\s+/g, '-')}-dosage`}
-                      ariaLabel="Habit dosage tier versus average mood chart"
+                      ariaLabel={t('ui.stats.habits.dosageAria')}
                     />
                   </div>
                 </div>
@@ -3018,16 +3039,16 @@ export const StatsView: React.FC<StatsViewProps> = ({
                   <span className="material-symbols-rounded" style={{ color: '#ef5350', fontSize: 20 }}>
                     ecg_heart
                   </span>
-                  Biometrics &amp; Heart Rate Correlation
+                  {t('ui.stats.biometrics.title')}
                 </h3>
                 <p className="m3-section-subtitle">
-                  Daily Resting (p10), Average, and Peak BPM joined with your daily mood logs.
+                  {t('ui.stats.biometrics.subtitle')}
                 </p>
               </div>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                 {biometricStats.overlapDays > 0 && (
                   <span className="m3-status-pill" style={{ background: 'rgba(102, 187, 106, 0.14)', color: '#66bb6a' }}>
-                    {biometricStats.overlapDays} matched day{biometricStats.overlapDays === 1 ? '' : 's'}
+                    {t('ui.stats.biometrics.matchedDays', { count: biometricStats.overlapDays })}
                   </span>
                 )}
                 <button
@@ -3036,12 +3057,12 @@ export const StatsView: React.FC<StatsViewProps> = ({
                   onClick={handleRefreshBiometrics}
                   disabled={hrLoading}
                   style={{ padding: '5px 10px', fontSize: 12 }}
-                  title="Invalidate cache and refresh biometric statistics"
+                  title={t('ui.stats.biometrics.refreshTitle')}
                 >
                   <span className="material-symbols-rounded" style={{ fontSize: 16 }}>
                     refresh
                   </span>
-                  {hrLoading ? 'Refreshing...' : 'Refresh'}
+                  {hrLoading ? t('ui.stats.biometrics.refreshing') : t('ui.stats.biometrics.refresh')}
                 </button>
               </div>
             </div>
@@ -3056,8 +3077,8 @@ export const StatsView: React.FC<StatsViewProps> = ({
             {biometricStats.daysWithHr === 0 ? (
               <div className="m3-surface-inset" style={{ textAlign: 'center', fontSize: 13, color: 'var(--md-sys-color-on-surface-variant)' }}>
                 {hrLoading
-                  ? 'Loading daily heart rate history...'
-                  : 'No daily heart rate history recorded in this window yet. Pair your Wear OS watch or BLE monitor in Settings → Wearables or Heart Rate.'}
+                  ? t('ui.stats.biometrics.loadingHistory')
+                  : t('ui.stats.biometrics.emptyHistory')}
               </div>
             ) : (
               <>
@@ -3069,28 +3090,28 @@ export const StatsView: React.FC<StatsViewProps> = ({
                   }}
                 >
                   <div className="m3-stat-tile">
-                    <span className="m3-stat-tile-label">Avg Resting (p10)</span>
+                    <span className="m3-stat-tile-label">{t('ui.stats.biometrics.avgResting')}</span>
                     <div className="m3-stat-tile-value" style={{ fontSize: 21 }}>
                       {Math.round(biometricStats.avgRestingBpm)}
                       <span className="m3-stat-tile-unit">bpm</span>
                     </div>
                   </div>
                   <div className="m3-stat-tile">
-                    <span className="m3-stat-tile-label">Avg Daily BPM</span>
+                    <span className="m3-stat-tile-label">{t('ui.stats.biometrics.avgDailyBpm')}</span>
                     <div className="m3-stat-tile-value" style={{ fontSize: 21 }}>
                       {Math.round(biometricStats.avgDailyBpm)}
                       <span className="m3-stat-tile-unit">bpm</span>
                     </div>
                   </div>
                   <div className="m3-stat-tile">
-                    <span className="m3-stat-tile-label">Peak Recorded</span>
+                    <span className="m3-stat-tile-label">{t('ui.stats.biometrics.peakRecorded')}</span>
                     <div className="m3-stat-tile-value" style={{ fontSize: 21 }}>
                       {biometricStats.peakBpm}
                       <span className="m3-stat-tile-unit">bpm</span>
                     </div>
                   </div>
                   <div className="m3-stat-tile">
-                    <span className="m3-stat-tile-label">Cardio + Peak Time</span>
+                    <span className="m3-stat-tile-label">{t('ui.stats.biometrics.cardioPeakTime')}</span>
                     <div className="m3-stat-tile-value" style={{ fontSize: 21 }}>
                       {Math.round(
                         biometricStats.totalZoneMinutes.cardio +
@@ -3103,14 +3124,14 @@ export const StatsView: React.FC<StatsViewProps> = ({
 
                 <div className="m3-surface-inset">
                   <div style={{ fontWeight: 700, fontSize: 13.5, marginBottom: 8 }}>
-                    Daily Heart Rate Profile &amp; Mood Overlay
+                    {t('ui.stats.biometrics.profileTitle')}
                   </div>
                   <EChartBox
                     option={biometricTimelineOption}
                     height={270}
                     exportName={`biometrics-mood-timeline-${timeRange}`}
                     onPointClick={handleChartPointClick}
-                    ariaLabel="Daily heart rate profile overlaid with mood"
+                    ariaLabel={t('ui.stats.biometrics.profileAria')}
                     resetKey={timeRange}
                   />
                 </div>
@@ -3119,15 +3140,15 @@ export const StatsView: React.FC<StatsViewProps> = ({
                   <div className="m3-surface-inset">
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 8, flexWrap: 'wrap' }}>
                       <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                        <span style={{ fontWeight: 700, fontSize: 13.5 }}>BPM vs. Mood</span>
+                        <span style={{ fontWeight: 700, fontSize: 13.5 }}>{t('ui.stats.biometrics.bpmVsMoodTitle')}</span>
                         {bpmScatterData.regression && (
                           <span
                             className="m3-status-pill"
                             style={{
-                              background: reliabilityBadgeMeta(bpmScatterData.regression.reliability).bg,
-                              color: reliabilityBadgeMeta(bpmScatterData.regression.reliability).color,
+                              background: reliabilityBadgeMeta(bpmScatterData.regression.reliability, t).bg,
+                              color: reliabilityBadgeMeta(bpmScatterData.regression.reliability, t).color,
                             }}
-                            title={reliabilityBadgeMeta(bpmScatterData.regression.reliability).label}
+                            title={reliabilityBadgeMeta(bpmScatterData.regression.reliability, t).label}
                           >
                             r = {bpmScatterData.regression.r >= 0 ? '+' : ''}
                             {bpmScatterData.regression.r.toFixed(2)} · {formatPValue(bpmScatterData.regression.pValue)}
@@ -3141,7 +3162,7 @@ export const StatsView: React.FC<StatsViewProps> = ({
                           style={{ padding: '3px 9px', fontSize: 11 }}
                           onClick={() => setBpmMetric('resting')}
                         >
-                          Resting
+                          {t('ui.stats.biometrics.restingBtn')}
                         </button>
                         <button
                           type="button"
@@ -3149,14 +3170,14 @@ export const StatsView: React.FC<StatsViewProps> = ({
                           style={{ padding: '3px 9px', fontSize: 11 }}
                           onClick={() => setBpmMetric('avg')}
                         >
-                          Average
+                          {t('ui.stats.biometrics.averageBtn')}
                         </button>
                       </div>
                     </div>
 
                     {bpmScatterData.points.length < 2 ? (
                       <div style={{ padding: 24, textAlign: 'center', fontSize: 12.5, color: 'var(--md-sys-color-on-surface-variant)' }}>
-                        Need at least 2 days with both heart rate and mood logs to plot correlation.
+                        {t('ui.stats.biometrics.bpmScatterEmpty')}
                       </div>
                     ) : (
                       <EChartBox
@@ -3164,20 +3185,20 @@ export const StatsView: React.FC<StatsViewProps> = ({
                         height={240}
                         exportName={`bpm-vs-mood-scatter-${bpmMetric}`}
                         onPointClick={handleChartPointClick}
-                        ariaLabel="Heart rate versus mood scatter plot"
+                        ariaLabel={t('ui.stats.biometrics.bpmScatterAria')}
                       />
                     )}
                   </div>
 
                   <div className="m3-surface-inset">
                     <div style={{ fontWeight: 700, fontSize: 13.5, marginBottom: 8 }}>
-                      Daily Heart Rate Zones (Minutes)
+                      {t('ui.stats.biometrics.zonesTitle')}
                     </div>
                     <EChartBox
                       option={hrZonesOption}
                       height={240}
                       exportName={`hr-zones-${timeRange}`}
-                      ariaLabel="Daily heart rate zones stacked bar chart"
+                      ariaLabel={t('ui.stats.biometrics.zonesAria')}
                     />
                   </div>
                 </div>
@@ -3193,10 +3214,10 @@ export const StatsView: React.FC<StatsViewProps> = ({
                   <span className="material-symbols-rounded" style={{ color: '#2dd4bf', fontSize: 20 }}>
                     monitor_heart
                   </span>
-                  HRV, Sleep &amp; Activity Correlations
+                  {t('ui.stats.health.title')}
                 </h3>
                 <p className="m3-section-subtitle">
-                  Combines synced Health metrics and BLE/Wearable HRV (RMSSD) with daily mood.
+                  {t('ui.stats.health.subtitle')}
                 </p>
               </div>
             </div>
@@ -3205,20 +3226,20 @@ export const StatsView: React.FC<StatsViewProps> = ({
               <div className="m3-surface-inset">
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8, marginBottom: 8 }}>
                   <span style={{ fontWeight: 700, fontSize: 13.5 }}>
-                    HRV (RMSSD) × Mood Trend Overlay
+                    {t('ui.stats.health.hrvOverlayTitle')}
                   </span>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                     {healthInsights.hrvVsMood.avgHrvMs !== null && (
                       <span className="m3-status-pill" style={{ background: 'rgba(45, 212, 191, 0.14)', color: '#2dd4bf' }}>
-                        Avg {healthInsights.hrvVsMood.avgHrvMs.toFixed(1)} ms
+                        {t('ui.stats.series.avgShort')} {healthInsights.hrvVsMood.avgHrvMs.toFixed(1)} ms
                       </span>
                     )}
                     {healthInsights.hrvVsMood.regression && (
                       <span
                         className="m3-status-pill"
                         style={{
-                          background: reliabilityBadgeMeta(healthInsights.hrvVsMood.regression.reliability).bg,
-                          color: reliabilityBadgeMeta(healthInsights.hrvVsMood.regression.reliability).color,
+                          background: reliabilityBadgeMeta(healthInsights.hrvVsMood.regression.reliability, t).bg,
+                          color: reliabilityBadgeMeta(healthInsights.hrvVsMood.regression.reliability, t).color,
                         }}
                       >
                         r = {healthInsights.hrvVsMood.regression.r >= 0 ? '+' : ''}
@@ -3232,7 +3253,7 @@ export const StatsView: React.FC<StatsViewProps> = ({
                   height={240}
                   exportName={`hrv-mood-trend-${timeRange}`}
                   onPointClick={handleChartPointClick}
-                  ariaLabel="HRV RMSSD versus mood trend overlay chart"
+                  ariaLabel={t('ui.stats.health.hrvOverlayAria')}
                   resetKey={timeRange}
                 />
               </div>
@@ -3242,19 +3263,19 @@ export const StatsView: React.FC<StatsViewProps> = ({
             healthInsights.sleepVsMood.points.length === 0 &&
             healthInsights.stepsVsMood.points.length === 0 ? (
               <div className="m3-surface-inset" style={{ textAlign: 'center', fontSize: 13, color: 'var(--md-sys-color-on-surface-variant)' }}>
-                Sync Sleep, Steps, or HRV metrics from the mobile app or BLE heart rate monitor to unlock these correlations.
+                {t('ui.stats.health.empty')}
               </div>
             ) : (
               <div className="two-col-grid">
                 <div className="m3-surface-inset">
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 6, marginBottom: 8 }}>
-                    <span style={{ fontWeight: 700, fontSize: 13.5 }}>Sleep Duration × Mood</span>
+                    <span style={{ fontWeight: 700, fontSize: 13.5 }}>{t('ui.stats.health.sleepVsMoodTitle')}</span>
                     {healthInsights.sleepVsMood.regression && (
                       <span
                         className="m3-status-pill"
                         style={{
-                          background: reliabilityBadgeMeta(healthInsights.sleepVsMood.regression.reliability).bg,
-                          color: reliabilityBadgeMeta(healthInsights.sleepVsMood.regression.reliability).color,
+                          background: reliabilityBadgeMeta(healthInsights.sleepVsMood.regression.reliability, t).bg,
+                          color: reliabilityBadgeMeta(healthInsights.sleepVsMood.regression.reliability, t).color,
                         }}
                       >
                         r = {healthInsights.sleepVsMood.regression.r >= 0 ? '+' : ''}
@@ -3264,7 +3285,7 @@ export const StatsView: React.FC<StatsViewProps> = ({
                   </div>
                   {healthInsights.sleepVsMood.points.length < 2 ? (
                     <div style={{ padding: 24, textAlign: 'center', fontSize: 12.5, color: 'var(--md-sys-color-on-surface-variant)' }}>
-                      Need at least 2 days with synced sleep duration and mood.
+                      {t('ui.stats.health.sleepEmpty')}
                     </div>
                   ) : (
                     <EChartBox
@@ -3272,20 +3293,20 @@ export const StatsView: React.FC<StatsViewProps> = ({
                       height={230}
                       exportName={`sleep-vs-mood-${timeRange}`}
                       onPointClick={handleChartPointClick}
-                      ariaLabel="Sleep duration versus mood scatter plot"
+                      ariaLabel={t('ui.stats.health.sleepAria')}
                     />
                   )}
                 </div>
 
                 <div className="m3-surface-inset">
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 6, marginBottom: 8 }}>
-                    <span style={{ fontWeight: 700, fontSize: 13.5 }}>Steps × Mood</span>
+                    <span style={{ fontWeight: 700, fontSize: 13.5 }}>{t('ui.stats.health.stepsVsMoodTitle')}</span>
                     {healthInsights.stepsVsMood.regression && (
                       <span
                         className="m3-status-pill"
                         style={{
-                          background: reliabilityBadgeMeta(healthInsights.stepsVsMood.regression.reliability).bg,
-                          color: reliabilityBadgeMeta(healthInsights.stepsVsMood.regression.reliability).color,
+                          background: reliabilityBadgeMeta(healthInsights.stepsVsMood.regression.reliability, t).bg,
+                          color: reliabilityBadgeMeta(healthInsights.stepsVsMood.regression.reliability, t).color,
                         }}
                       >
                         r = {healthInsights.stepsVsMood.regression.r >= 0 ? '+' : ''}
@@ -3295,7 +3316,7 @@ export const StatsView: React.FC<StatsViewProps> = ({
                   </div>
                   {healthInsights.stepsVsMood.points.length < 2 ? (
                     <div style={{ padding: 24, textAlign: 'center', fontSize: 12.5, color: 'var(--md-sys-color-on-surface-variant)' }}>
-                      Need at least 2 days with synced daily steps and mood.
+                      {t('ui.stats.health.stepsEmpty')}
                     </div>
                   ) : (
                     <EChartBox
@@ -3303,7 +3324,7 @@ export const StatsView: React.FC<StatsViewProps> = ({
                       height={230}
                       exportName={`steps-vs-mood-${timeRange}`}
                       onPointClick={handleChartPointClick}
-                      ariaLabel="Daily steps versus mood scatter plot"
+                      ariaLabel={t('ui.stats.health.stepsAria')}
                     />
                   )}
                 </div>

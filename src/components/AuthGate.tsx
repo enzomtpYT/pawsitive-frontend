@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { AuthService } from '../services/authService';
 import { SyncService } from '../services/syncService';
 import { E2eeService } from '../services/e2eeService';
@@ -38,6 +39,7 @@ interface AuthGateProps {
 }
 
 export const AuthGate: React.FC<AuthGateProps> = ({ onAuthenticated }) => {
+  const { t } = useTranslation();
   const [statusText, setStatusText] = useState<string | null>(null);
   const [errorText, setErrorText] = useState<string | null>(null);
   const [loading, setLoading] = useState<boolean>(false);
@@ -62,14 +64,14 @@ export const AuthGate: React.FC<AuthGateProps> = ({ onAuthenticated }) => {
     const error = params.get('error');
 
     if (error) {
-      setErrorText(`VoidAuth returned error: ${error}`);
+      setErrorText(t('ui.auth.voidAuthError', { error }));
       window.history.replaceState({}, document.title, '/');
       return;
     }
 
     if (code) {
       setLoading(true);
-      setStatusText('Verifying VoidAuth session & exchanging OIDC code...');
+      setStatusText(t('ui.auth.verifyingSession'));
       (async () => {
         try {
           const authRes = await AuthService.handleOAuthCallback(code, state);
@@ -83,13 +85,13 @@ export const AuthGate: React.FC<AuthGateProps> = ({ onAuthenticated }) => {
             return;
           }
           window.history.replaceState({}, document.title, '/');
-          setStatusText('Downloading your synced journal, categories & palettes...');
+          setStatusText(t('ui.auth.downloadingJournal'));
           await E2eeService.boot();
           await SyncService.syncAll(true);
           onAuthenticated(authRes.user);
         } catch (err) {
           setErrorText(
-            err instanceof Error ? err.message : 'Failed to complete VoidAuth login.',
+            err instanceof Error ? err.message : t('ui.auth.voidAuthLoginFailed'),
           );
           window.history.replaceState({}, document.title, '/');
         } finally {
@@ -104,14 +106,14 @@ export const AuthGate: React.FC<AuthGateProps> = ({ onAuthenticated }) => {
     try {
       return new URL(serverUrl).host;
     } catch {
-      return 'Configured Backend';
+      return t('ui.auth.configuredBackend');
     }
   })();
 
   const handleVoidAuthClick = async () => {
     setErrorText(null);
     setLoading(true);
-    setStatusText(`Redirecting to OIDC provider via ${resolvedServerHost}...`);
+    setStatusText(t('ui.auth.redirectingOidc', { host: resolvedServerHost }));
     try {
       AuthService.setBackendUrl(serverUrl);
       await AuthService.startVoidAuthLogin();
@@ -121,7 +123,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({ onAuthenticated }) => {
       setErrorText(
         err instanceof Error
           ? err.message
-          : 'Could not reach backend server to start OIDC login.',
+          : t('ui.auth.oidcUnreachable'),
       );
     }
   };
@@ -131,16 +133,16 @@ export const AuthGate: React.FC<AuthGateProps> = ({ onAuthenticated }) => {
     if (!patInput.trim()) return;
     setErrorText(null);
     setLoading(true);
-    setStatusText('Verifying Personal Access Token...');
+    setStatusText(t('ui.auth.verifyingPat'));
     try {
       AuthService.setBackendUrl(serverUrl);
       const user = await AuthService.loginWithPersonalToken(patInput);
-      setStatusText('Downloading your synced journal, categories & palettes...');
+      setStatusText(t('ui.auth.downloadingJournal'));
       await E2eeService.boot();
       await SyncService.syncAll(true);
       onAuthenticated(user);
     } catch (err) {
-      setErrorText(err instanceof Error ? err.message : 'Token login failed.');
+      setErrorText(err instanceof Error ? err.message : t('ui.auth.tokenLoginFailed'));
     } finally {
       setLoading(false);
       setStatusText(null);
@@ -201,7 +203,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({ onAuthenticated }) => {
               marginBottom: 6,
             }}
           >
-            Welcome to Pawsitive
+            {t('ui.auth.welcomeTitle')}
           </h1>
           <p
             style={{
@@ -210,8 +212,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({ onAuthenticated }) => {
               lineHeight: 1.5,
             }}
           >
-            Sign in with your account to unlock your encrypted cloud backup, sync daily
-            entries, and monitor live biometrics.
+            {t('ui.auth.welcomeSubtitle')}
           </p>
         </div>
 
@@ -237,7 +238,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({ onAuthenticated }) => {
               hub
             </span>
             <span>
-              Sign in with your Pawsitive account to finish authorizing your telemetry integration.
+              {t('ui.auth.pendingOAuth')}
             </span>
           </div>
         )}
@@ -253,7 +254,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({ onAuthenticated }) => {
               gap: 12,
             }}
           >
-            <div className="m3-linear-progress" role="progressbar" aria-label="Authenticating" />
+            <div className="m3-linear-progress" role="progressbar" aria-label={t('ui.auth.authenticatingAria')} />
             <div
               style={{
                 fontSize: 13,
@@ -262,7 +263,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({ onAuthenticated }) => {
                 color: 'var(--md-sys-color-primary)',
               }}
             >
-              {statusText || 'Authenticating...'}
+              {statusText || t('ui.auth.authenticating')}
             </div>
           </div>
         )}
@@ -298,7 +299,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({ onAuthenticated }) => {
             <span className="material-symbols-rounded" style={{ fontSize: 20 }}>
               passkey
             </span>
-            Sign in with VoidAuth
+            {t('ui.auth.signInVoidAuth')}
           </button>
 
           <div
@@ -308,7 +309,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({ onAuthenticated }) => {
               color: 'var(--md-sys-color-on-surface-variant)',
             }}
           >
-            Server: <strong>{resolvedServerHost}</strong> · Configured OIDC Provider
+            {t('ui.auth.serverLabel')} <strong>{resolvedServerHost}</strong> · {t('ui.auth.configuredOidc')}
           </div>
         </div>
 
@@ -337,7 +338,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({ onAuthenticated }) => {
               <span className="material-symbols-rounded" style={{ fontSize: 18 }}>
                 vpn_key
               </span>
-              Use Personal Access Token / Server Settings
+              {t('ui.auth.usePatOrServer')}
             </span>
             <span className="material-symbols-rounded">
               {showAdvanced ? 'expand_less' : 'expand_more'}
@@ -362,7 +363,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({ onAuthenticated }) => {
                     color: 'var(--md-sys-color-on-surface-variant)',
                   }}
                 >
-                  Backend API Endpoint
+                  {t('ui.auth.backendEndpoint')}
                 </label>
                 <input
                   type="url"
@@ -389,7 +390,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({ onAuthenticated }) => {
                     color: 'var(--md-sys-color-on-surface-variant)',
                   }}
                 >
-                  Personal Access Token (paw_pat_...)
+                  {t('ui.auth.patLabel')}
                 </label>
                 <input
                   type="password"
@@ -414,7 +415,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({ onAuthenticated }) => {
                 disabled={loading || !patInput.trim()}
                 style={{ width: '100%' }}
               >
-                Connect with API Token
+                {t('ui.auth.connectWithToken')}
               </button>
             </form>
           )}

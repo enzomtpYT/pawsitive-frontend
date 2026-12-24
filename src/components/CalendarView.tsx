@@ -1,7 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { addMonths, format, getISODay, subMonths } from 'date-fns';
+import { useTranslation } from 'react-i18next';
 import { DayEntry, MoodPalette } from '../types/models';
-import { getContrastTextColor, getMoodColorHex, MOOD_LABELS } from '../theme/palettes';
+import { getContrastTextColor, getMoodColorHex, getMoodLabel } from '../theme/palettes';
 
 interface CalendarViewProps {
   entries: DayEntry[];
@@ -11,21 +12,8 @@ interface CalendarViewProps {
   onRefresh: () => void;
 }
 
-const WEEKDAYS = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
-const MONTH_NAMES = [
-  'January',
-  'February',
-  'March',
-  'April',
-  'May',
-  'June',
-  'July',
-  'August',
-  'September',
-  'October',
-  'November',
-  'December',
-];
+const WEEKDAY_KEYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'] as const;
+const MONTH_SHORT_KEYS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'] as const;
 
 export const CalendarView: React.FC<CalendarViewProps> = ({
   entries,
@@ -34,6 +22,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
   onSelectDate,
   onRefresh,
 }) => {
+  const { t } = useTranslation();
   // Default to 'continuous' (YearGridWidget on phone) so it matches the phone screenshot
   const [viewMode, setViewMode] = useState<'continuous' | 'month' | 'pixels'>(
     'continuous',
@@ -218,10 +207,11 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
       todayBorderColor = foregroundColor;
     }
 
-    const tooltip = `${dayNum} ${MONTH_NAMES[month - 1]} ${year}: ${
+    const monthName = t(`ui.calendar.months.${month}`);
+    const tooltip = `${dayNum} ${monthName} ${year}: ${
       hasLogged
-        ? scores.map((s) => MOOD_LABELS[s] || s).join(' → ')
-        : 'Not logged'
+        ? scores.map((s) => getMoodLabel(s, t) || s).join(' → ')
+        : t('ui.calendar.notLogged')
     }`;
 
     return (
@@ -295,7 +285,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                   : 'var(--md-sys-color-on-surface)',
               }}
             >
-              {MONTH_NAMES[month - 1]}
+              {t(`ui.calendar.months.${month}`)}
             </div>
             <div className="month-year-subtitle">{year}</div>
           </div>
@@ -312,15 +302,15 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
               {loggedCount === daysInMonth ? 'check_circle' : 'insights'}
             </span>
             <span>
-              {loggedCount}/{daysInMonth} logged
+              {t('ui.calendar.loggedCount', { logged: loggedCount, total: daysInMonth })}
             </span>
           </div>
         </div>
 
-        {/* Weekdays Row (M T W T F S S) */}
+        {/* Weekdays Row */}
         <div className="calendar-weekdays">
-          {WEEKDAYS.map((w, i) => (
-            <div key={i}>{w}</div>
+          {WEEKDAY_KEYS.map((w) => (
+            <div key={w}>{t(`ui.calendar.weekdays.${w}`)}</div>
           ))}
         </div>
 
@@ -359,15 +349,15 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
             type="button"
             className="m3-icon-btn-tonal"
             onClick={() => setCurrentMonth((d) => subMonths(d, 1))}
-            title="Previous Month"
-            aria-label="Previous month"
+            title={t('ui.calendar.prevMonthTitle')}
+            aria-label={t('ui.calendar.prevMonthAria')}
           >
             <span className="material-symbols-rounded">chevron_left</span>
           </button>
 
           <div style={{ textAlign: 'center' }}>
             <div style={{ fontSize: 26, fontWeight: 800, letterSpacing: -0.5 }}>
-              {MONTH_NAMES[month - 1]}
+              {t(`ui.calendar.months.${month}`)}
             </div>
             <div
               style={{
@@ -384,16 +374,16 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
             type="button"
             className="m3-icon-btn-tonal"
             onClick={() => setCurrentMonth((d) => addMonths(d, 1))}
-            title="Next Month"
-            aria-label="Next month"
+            title={t('ui.calendar.nextMonthTitle')}
+            aria-label={t('ui.calendar.nextMonthAria')}
           >
             <span className="material-symbols-rounded">chevron_right</span>
           </button>
         </div>
 
         <div className="calendar-weekdays">
-          {WEEKDAYS.map((w, i) => (
-            <div key={i}>{w}</div>
+          {WEEKDAY_KEYS.map((w) => (
+            <div key={w}>{t(`ui.calendar.weekdays.${w}`)}</div>
           ))}
         </div>
 
@@ -412,20 +402,6 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
   // Compact Year in Pixels Matrix
   const renderYearPixelsView = () => {
     const year = currentMonth.getFullYear();
-    const monthsShort = [
-      'J',
-      'F',
-      'M',
-      'A',
-      'M',
-      'J',
-      'J',
-      'A',
-      'S',
-      'O',
-      'N',
-      'D',
-    ];
 
     return (
       <div className="m3-card" style={{ overflowX: 'auto' }}>
@@ -439,7 +415,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
         >
           <div>
             <h3 style={{ fontSize: 18, fontWeight: 800 }}>
-              {year} — Year in Pixels
+              {t('ui.calendar.yearInPixelsHeading', { year })}
             </h3>
             <p
               style={{
@@ -447,7 +423,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                 color: 'var(--md-sys-color-on-surface-variant)',
               }}
             >
-              Compact 365-day emotion matrix
+              {t('ui.calendar.yearInPixelsSubtitle')}
             </p>
           </div>
           <div style={{ display: 'flex', gap: 8 }}>
@@ -455,8 +431,8 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
               type="button"
               className="m3-icon-btn-tonal"
               onClick={() => setCurrentMonth((d) => subMonths(d, 12))}
-              title="Previous Year"
-              aria-label="Previous year"
+              title={t('ui.calendar.prevYearTitle')}
+              aria-label={t('ui.calendar.prevYearAria')}
             >
               <span className="material-symbols-rounded">chevron_left</span>
             </button>
@@ -464,8 +440,8 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
               type="button"
               className="m3-icon-btn-tonal"
               onClick={() => setCurrentMonth((d) => addMonths(d, 12))}
-              title="Next Year"
-              aria-label="Next year"
+              title={t('ui.calendar.nextYearTitle')}
+              aria-label={t('ui.calendar.nextYearAria')}
             >
               <span className="material-symbols-rounded">chevron_right</span>
             </button>
@@ -474,9 +450,9 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
 
         <div className="year-pixels-matrix">
           <div />
-          {monthsShort.map((m, idx) => (
+          {MONTH_SHORT_KEYS.map((m) => (
             <div
-              key={idx}
+              key={m}
               style={{
                 textAlign: 'center',
                 fontSize: 11,
@@ -484,7 +460,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                 color: 'var(--md-sys-color-on-surface-variant)',
               }}
             >
-              {m}
+              {t(`ui.calendar.monthsShort.${m}`)}
             </div>
           ))}
 
@@ -503,7 +479,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                 >
                   {dayNum}
                 </div>
-                {monthsShort.map((_, mIdx) => {
+                {MONTH_SHORT_KEYS.map((_, mIdx) => {
                   const monthNum = mIdx + 1;
                   const testDate = new Date(year, mIdx, dayNum);
                   if (testDate.getMonth() !== mIdx) {
@@ -527,7 +503,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                         : undefined;
 
                   const pixelLabel = `${dateKey}${
-                    entry ? ` — ${MOOD_LABELS[entry.score]}` : ' — Not logged'
+                    entry ? ` — ${getMoodLabel(entry.score, t)}` : ` — ${t('ui.calendar.notLogged')}`
                   }`;
                   return (
                     <button
@@ -571,10 +547,10 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
       >
         <h1 style={{ fontSize: 24, fontWeight: 700 }}>
           {viewMode === 'month'
-            ? 'Month View'
+            ? t('ui.calendar.monthViewTitle')
             : viewMode === 'pixels'
-              ? 'Year in Pixels'
-              : 'Pawsitive'}
+              ? t('ui.calendar.yearInPixelsTitle')
+              : t('appTitle')}
         </h1>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -583,12 +559,12 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
             className="m3-btn-tonal"
             onClick={handleJumpToToday}
             style={{ padding: '6px 12px', fontSize: 12 }}
-            title="Jump to Today"
+            title={t('ui.calendar.jumpToToday')}
           >
             <span className="material-symbols-rounded" style={{ fontSize: 16 }}>
               today
             </span>
-            Today
+            {t('ui.calendar.today')}
           </button>
 
           <button
@@ -605,17 +581,17 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
             }
             title={
               viewMode === 'continuous'
-                ? 'Switch to Single Month View'
+                ? t('ui.calendar.switchToMonthTitle')
                 : viewMode === 'month'
-                  ? 'Switch to Year in Pixels'
-                  : 'Switch to Continuous Calendar'
+                  ? t('ui.calendar.switchToPixelsTitle')
+                  : t('ui.calendar.switchToContinuousTitle')
             }
             aria-label={
               viewMode === 'continuous'
-                ? 'Switch to single month view'
+                ? t('ui.calendar.switchToMonthAria')
                 : viewMode === 'month'
-                  ? 'Switch to year in pixels'
-                  : 'Switch to continuous calendar'
+                  ? t('ui.calendar.switchToPixelsAria')
+                  : t('ui.calendar.switchToContinuousAria')
             }
           >
             <span className="material-symbols-rounded">
@@ -631,8 +607,8 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
             type="button"
             className="m3-icon-btn"
             onClick={onRefresh}
-            title="Reload & Sync"
-            aria-label="Reload and sync"
+            title={t('ui.calendar.reloadSyncTitle')}
+            aria-label={t('ui.calendar.reloadSyncAria')}
           >
             <span className="material-symbols-rounded">refresh</span>
           </button>
@@ -655,7 +631,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
               }
               style={{ alignSelf: 'center', fontSize: 12 }}
             >
-              Load earlier months ({monthWindow.start} more)
+              {t('ui.calendar.loadEarlierMonths', { count: monthWindow.start })}
             </button>
           )}
           {visibleContinuousMonths.map(({ year, month }) =>
@@ -673,7 +649,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
               }
               style={{ alignSelf: 'center', fontSize: 12 }}
             >
-              Load newer months ({continuousMonths.length - monthWindow.end} more)
+              {t('ui.calendar.loadNewerMonths', { count: continuousMonths.length - monthWindow.end })}
             </button>
           )}
           <div ref={bottomSentinelRef} aria-hidden="true" style={{ height: 1 }} />
@@ -693,7 +669,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
         <span className="material-symbols-rounded" style={{ fontSize: 22 }}>
           add
         </span>
-        <span>Today</span>
+        <span>{t('ui.calendar.today')}</span>
       </button>
     </div>
   );

@@ -1,4 +1,5 @@
 import React, { useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { E2eeService } from '../services/e2eeService';
 import { useModalFocusTrap } from '../utils/focusTrap';
 
@@ -13,6 +14,7 @@ export const VaultUnlockModal: React.FC<VaultUnlockModalProps> = ({
   onClose,
   onUnlocked,
 }) => {
+  const { t } = useTranslation();
   const [mode, setMode] = useState<'passphrase' | 'recovery_kit'>('passphrase');
   const [passphrase, setPassphrase] = useState('');
   const [recoveryKitJson, setRecoveryKitJson] = useState('');
@@ -35,7 +37,7 @@ export const VaultUnlockModal: React.FC<VaultUnlockModalProps> = ({
       setRecoveryKitJson(text);
       setKitFileName(file.name);
     } catch {
-      setError('Could not read recovery kit file.');
+      setError(t('ui.vault.errReadKit'));
     }
     e.target.value = '';
   };
@@ -43,11 +45,11 @@ export const VaultUnlockModal: React.FC<VaultUnlockModalProps> = ({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!passphrase.trim()) {
-      setError('Please enter your vault password.');
+      setError(t('ui.vault.errEnterPassword'));
       return;
     }
     if (mode === 'recovery_kit' && !recoveryKitJson.trim()) {
-      setError('Please upload or paste your recovery kit JSON.');
+      setError(t('ui.vault.errEnterKit'));
       return;
     }
 
@@ -61,8 +63,8 @@ export const VaultUnlockModal: React.FC<VaultUnlockModalProps> = ({
       if (!success) {
         setError(
           mode === 'recovery_kit'
-            ? 'Invalid recovery kit or incorrect passphrase.'
-            : 'Incorrect password. Please verify and try again.',
+            ? t('ui.vault.errInvalidKit')
+            : t('ui.vault.errIncorrectPassword'),
         );
         setLoading(false);
         return;
@@ -73,7 +75,7 @@ export const VaultUnlockModal: React.FC<VaultUnlockModalProps> = ({
       await onUnlocked();
       onClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to unlock vault.');
+      setError(err instanceof Error ? err.message : t('ui.vault.errUnlockFailed'));
     } finally {
       setLoading(false);
     }
@@ -139,7 +141,7 @@ export const VaultUnlockModal: React.FC<VaultUnlockModalProps> = ({
               letterSpacing: '-0.01em',
             }}
           >
-            End-to-End Encryption Enabled
+            {t('ui.vault.title')}
           </h2>
           <p
             style={{
@@ -149,11 +151,11 @@ export const VaultUnlockModal: React.FC<VaultUnlockModalProps> = ({
               margin: '0 0 16px',
             }}
           >
-            Your journal is end-to-end encrypted (zero-knowledge AES-256). Unlock with your vault password or an offline recovery kit.
+            {t('ui.vault.description')}
           </p>
 
           {/* Unlock Method Toggle */}
-          <div className="segmented-group" role="tablist" aria-label="Vault unlock method" style={{ marginBottom: 16 }}>
+          <div className="segmented-group" role="tablist" aria-label={t('ui.vault.unlockMethodAria')} style={{ marginBottom: 16 }}>
             <button
               type="button"
               role="tab"
@@ -165,7 +167,7 @@ export const VaultUnlockModal: React.FC<VaultUnlockModalProps> = ({
               }}
               style={{ flex: 1, fontSize: 12.5 }}
             >
-              Passphrase
+              {t('ui.vault.tabPassphrase')}
             </button>
             <button
               type="button"
@@ -178,7 +180,7 @@ export const VaultUnlockModal: React.FC<VaultUnlockModalProps> = ({
               }}
               style={{ flex: 1, fontSize: 12.5 }}
             >
-              Recovery Kit
+              {t('ui.vault.tabRecoveryKit')}
             </button>
           </div>
 
@@ -214,7 +216,7 @@ export const VaultUnlockModal: React.FC<VaultUnlockModalProps> = ({
                   <span className="material-symbols-rounded" style={{ fontSize: 17 }}>
                     upload_file
                   </span>
-                  {kitFileName ? `Loaded: ${kitFileName}` : 'Upload Recovery Kit (.json)'}
+                  {kitFileName ? t('ui.vault.kitLoaded', { name: kitFileName }) : t('ui.vault.uploadKit')}
                   <input
                     type="file"
                     accept="application/json,.json"
@@ -225,8 +227,8 @@ export const VaultUnlockModal: React.FC<VaultUnlockModalProps> = ({
                 <textarea
                   rows={3}
                   disabled={loading}
-                  placeholder="Or paste recovery kit JSON..."
-                  aria-label="Recovery kit JSON"
+                  placeholder={t('ui.vault.kitPlaceholder')}
+                  aria-label={t('ui.vault.kitAria')}
                   value={recoveryKitJson}
                   onChange={(e) => setRecoveryKitJson(e.target.value)}
                   style={{
@@ -251,8 +253,8 @@ export const VaultUnlockModal: React.FC<VaultUnlockModalProps> = ({
                 type={showPassword ? 'text' : 'password'}
                 autoFocus={mode === 'passphrase'}
                 disabled={loading}
-                placeholder="Enter vault password"
-                aria-label="Vault password"
+                placeholder={t('ui.vault.passwordPlaceholder')}
+                aria-label={t('ui.vault.passwordAria')}
                 value={passphrase}
                 onChange={(e) => setPassphrase(e.target.value)}
                 style={{
@@ -269,7 +271,7 @@ export const VaultUnlockModal: React.FC<VaultUnlockModalProps> = ({
               />
               <button
                 type="button"
-                aria-label={showPassword ? 'Hide password' : 'Show password'}
+                aria-label={showPassword ? t('ui.vault.hidePassword') : t('ui.vault.showPassword')}
                 onClick={() => setShowPassword(!showPassword)}
                 tabIndex={-1}
                 style={{
@@ -307,7 +309,7 @@ export const VaultUnlockModal: React.FC<VaultUnlockModalProps> = ({
                 className="m3-btn-outlined"
                 style={{ padding: '8px 16px', fontSize: 13 }}
               >
-                Skip for now
+                {t('ui.vault.skipForNow')}
               </button>
               <button
                 type="submit"
@@ -335,10 +337,10 @@ export const VaultUnlockModal: React.FC<VaultUnlockModalProps> = ({
                 )}
                 <span>
                   {loading
-                    ? 'Decrypting...'
+                    ? t('ui.vault.decrypting')
                     : mode === 'recovery_kit'
-                      ? 'Unlock with Kit'
-                      : 'Unlock & Sync'}
+                      ? t('ui.vault.unlockWithKit')
+                      : t('ui.vault.unlockAndSync')}
                 </span>
               </button>
             </div>

@@ -1,5 +1,8 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { endOfISOWeek, format, parseISO, startOfISOWeek } from 'date-fns';
+import { fr as dfFr } from 'date-fns/locale';
+import { useTranslation } from 'react-i18next';
+import { getLocalizedCategoryName } from '../utils/categoryI18n';
 import {
   AudioAttachment,
   DayEntry,
@@ -12,7 +15,7 @@ import {
 import { MoodIcon } from './MoodIcon';
 import { MarkdownView } from './MarkdownView';
 import { VoiceMemosCard } from './VoiceMemosCard';
-import { getMoodColorHex, MOOD_LABELS } from '../theme/palettes';
+import { getMoodColorHex, getMoodLabel } from '../theme/palettes';
 import { isDisplayablePhotoRef, usePhotoUrl } from '../utils/photoResolver';
 import { SyncService } from '../services/syncService';
 
@@ -211,16 +214,13 @@ function hasAnyHealthMetrics(metrics: HealthMetrics | undefined): boolean {
   );
 }
 
-const MONTH_SHORT = [
-  'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
-  'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
-];
-const DOW_SHORT = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-
-function formatPhoneDateHeader(dateStr: string): string {
+function formatPhoneDateHeader(dateStr: string, lang: string): string {
   const [y, m, d] = dateStr.split('-').map(Number);
   const dt = new Date(y, m - 1, d);
-  return `${MONTH_SHORT[m - 1]} ${d}, ${y} ${DOW_SHORT[dt.getDay()]}`;
+  const isFr = (lang ?? '').startsWith('fr');
+  return format(dt, isFr ? 'd MMM yyyy EEE' : 'MMM d, yyyy EEE', {
+    locale: isFr ? dfFr : undefined,
+  });
 }
 
 function shiftDate(dateStr: string, deltaDays: number): string {
@@ -298,6 +298,7 @@ export const DayDetailPanel: React.FC<DayDetailPanelProps> = ({
   const [scoreTimestamps, setScoreTimestamps] = useState<number[]>(
     entry?.score_timestamps || [],
   );
+  const { t, i18n } = useTranslation();
   const [selectedTags, setSelectedTags] = useState<string[]>(entry?.tags || []);
   const [selectedEmotions, setSelectedEmotions] = useState<string[]>(entry?.emotions || []);
   const [habits, setHabits] = useState<Record<string, number>>(entry?.habits || {});
@@ -531,7 +532,7 @@ export const DayDetailPanel: React.FC<DayDetailPanelProps> = ({
         })
         .catch((err) => {
           setUploadError(
-            err instanceof Error ? err.message : 'Failed to upload photo.',
+            err instanceof Error ? err.message : t('ui.dayDetail.errUploadPhoto'),
           );
         });
     });
@@ -614,14 +615,14 @@ export const DayDetailPanel: React.FC<DayDetailPanelProps> = ({
 
   const guardedNavigateDate = (targetDate: string) => {
     if (!onNavigateDate) return;
-    if (isDirty && !window.confirm('You have unsaved changes on this day. Leave without saving?')) {
+    if (isDirty && !window.confirm(t('ui.dayDetail.confirmLeaveUnsaved'))) {
       return;
     }
     onNavigateDate(targetDate);
   };
 
   const guardedClose = () => {
-    if (isDirty && !window.confirm('You have unsaved changes on this day. Discard and close?')) {
+    if (isDirty && !window.confirm(t('ui.dayDetail.confirmDiscardUnsaved'))) {
       return;
     }
     onClose();
@@ -703,13 +704,13 @@ export const DayDetailPanel: React.FC<DayDetailPanelProps> = ({
             type="button"
             className="m3-icon-btn"
             onClick={guardedClose}
-            title="Close"
-            aria-label="Close day detail panel"
+            title={t('common.close')}
+            aria-label={t('ui.dayDetail.closeAria')}
           >
             <span className="material-symbols-rounded">arrow_back</span>
           </button>
           <span style={{ fontSize: 18, fontWeight: 600 }}>
-            {formatPhoneDateHeader(date)}
+            {formatPhoneDateHeader(date, i18n.language)}
           </span>
         </div>
 
@@ -720,8 +721,8 @@ export const DayDetailPanel: React.FC<DayDetailPanelProps> = ({
                 type="button"
                 className="m3-icon-btn"
                 onClick={() => guardedNavigateDate(shiftDate(date, -1))}
-                title="Previous Day ([)"
-                aria-label="Previous day"
+                title={t('ui.dayDetail.prevDayTitle')}
+                aria-label={t('ui.dayDetail.prevDayAria')}
               >
                 <span className="material-symbols-rounded">chevron_left</span>
               </button>
@@ -729,8 +730,8 @@ export const DayDetailPanel: React.FC<DayDetailPanelProps> = ({
                 type="button"
                 className="m3-icon-btn"
                 onClick={() => guardedNavigateDate(shiftDate(date, 1))}
-                title="Next Day (])"
-                aria-label="Next day"
+                title={t('ui.dayDetail.nextDayTitle')}
+                aria-label={t('ui.dayDetail.nextDayAria')}
               >
                 <span className="material-symbols-rounded">chevron_right</span>
               </button>
@@ -741,8 +742,8 @@ export const DayDetailPanel: React.FC<DayDetailPanelProps> = ({
               type="button"
               className="m3-icon-btn"
               onClick={() => onDelete(date)}
-              title="Delete Entry"
-              aria-label="Delete entry"
+              title={t('ui.dayDetail.deleteEntryTitle')}
+              aria-label={t('ui.dayDetail.deleteEntryAria')}
               style={{ color: 'var(--md-sys-color-error)' }}
             >
               <span className="material-symbols-rounded">delete</span>
@@ -779,7 +780,7 @@ export const DayDetailPanel: React.FC<DayDetailPanelProps> = ({
                 fontWeight: 500,
               }}
             >
-              Tap a mood below to start your day's timeline
+              {t('ui.dayDetail.tapMoodStart')}
             </span>
           ) : (
             <div style={{ position: 'relative', width: '100%', height: 115 }}>
@@ -846,7 +847,7 @@ export const DayDetailPanel: React.FC<DayDetailPanelProps> = ({
                       alignItems: 'center',
                       justifyContent: 'center',
                     }}
-                    title={`Check-in #${idx + 1}: ${MOOD_LABELS[pt.score]}`}
+                    title={t('ui.dayDetail.checkinTooltip', { index: idx + 1, mood: getMoodLabel(pt.score, t) })}
                   >
                     <MoodIcon score={pt.score} size={28} color="rgba(0,0,0,0.42)" />
                   </div>
@@ -879,8 +880,8 @@ export const DayDetailPanel: React.FC<DayDetailPanelProps> = ({
                           type="time"
                           value={hhmm}
                           onChange={(e) => handleUpdateScoreTime(i, e.target.value)}
-                          aria-label={`Check-in ${i + 1} time`}
-                          title="Check-in time (HH:mm)"
+                          aria-label={t('ui.dayDetail.checkinTimeAria', { index: i + 1 })}
+                          title={t('ui.dayDetail.checkinTimeTitle')}
                           style={{
                             background: 'var(--md-sys-color-surface-container)',
                             color: hhmm
@@ -904,8 +905,8 @@ export const DayDetailPanel: React.FC<DayDetailPanelProps> = ({
                         disabled={score <= 1}
                         onClick={() => handleUpdateScore(i, -1)}
                         style={{ width: 32, height: 32 }}
-                        title="Decrease mood"
-                        aria-label={`Decrease check-in ${i + 1} mood`}
+                        title={t('ui.dayDetail.decreaseMoodTitle')}
+                        aria-label={t('ui.dayDetail.decreaseMoodAria', { index: i + 1 })}
                       >
                         <span className="material-symbols-rounded" style={{ fontSize: 18 }}>
                           remove
@@ -959,8 +960,8 @@ export const DayDetailPanel: React.FC<DayDetailPanelProps> = ({
                         disabled={score >= 5}
                         onClick={() => handleUpdateScore(i, 1)}
                         style={{ width: 32, height: 32 }}
-                        title="Increase mood"
-                        aria-label={`Increase check-in ${i + 1} mood`}
+                        title={t('ui.dayDetail.increaseMoodTitle')}
+                        aria-label={t('ui.dayDetail.increaseMoodAria', { index: i + 1 })}
                       >
                         <span className="material-symbols-rounded" style={{ fontSize: 18 }}>
                           add
@@ -984,8 +985,8 @@ export const DayDetailPanel: React.FC<DayDetailPanelProps> = ({
                             height: 32,
                             color: 'rgba(255,255,255,0.45)',
                           }}
-                          title="Remove check-in"
-                          aria-label={`Remove check-in ${i + 1}`}
+                          title={t('ui.dayDetail.removeCheckinTitle')}
+                          aria-label={t('ui.dayDetail.removeCheckinAria', { index: i + 1 })}
                         >
                           <span className="material-symbols-rounded" style={{ fontSize: 18 }}>
                             close
@@ -1025,7 +1026,7 @@ export const DayDetailPanel: React.FC<DayDetailPanelProps> = ({
                   className="mood-quick-btn"
                   style={{ background: color }}
                   onClick={() => handleAddScore(s)}
-                  title={`Add ${MOOD_LABELS[s]} (${s})`}
+                  title={t('ui.dayDetail.addMoodTitle', { mood: getMoodLabel(s, t), score: s })}
                 >
                   <MoodIcon score={s} size={28} color="rgba(0,0,0,0.42)" />
                 </button>
@@ -1065,7 +1066,7 @@ export const DayDetailPanel: React.FC<DayDetailPanelProps> = ({
                       water_drop
                     </span>
                     <div>
-                      <span style={{ fontSize: 16, fontWeight: 700 }}>{cat.name}</span>
+                      <span style={{ fontSize: 16, fontWeight: 700 }}>{getLocalizedCategoryName(cat.name, t)}</span>
                       {cat.unit && (
                         <span
                           style={{
@@ -1087,7 +1088,7 @@ export const DayDetailPanel: React.FC<DayDetailPanelProps> = ({
                       className="m3-icon-btn-tonal"
                       onClick={() => handleSetHabitValue(cat, val - 1)}
                       disabled={val <= 0}
-                      aria-label={`Decrease ${cat.name}`}
+                      aria-label={t('ui.dayDetail.decreaseHabitAria', { name: getLocalizedCategoryName(cat.name, t) })}
                     >
                       <span className="material-symbols-rounded" style={{ fontSize: 18 }}>
                         remove
@@ -1113,7 +1114,7 @@ export const DayDetailPanel: React.FC<DayDetailPanelProps> = ({
                       type="button"
                       className="m3-icon-btn-tonal"
                       onClick={() => handleSetHabitValue(cat, val + 1)}
-                      aria-label={`Increase ${cat.name}`}
+                      aria-label={t('ui.dayDetail.increaseHabitAria', { name: getLocalizedCategoryName(cat.name, t) })}
                     >
                       <span className="material-symbols-rounded" style={{ fontSize: 18 }}>
                         add
@@ -1124,7 +1125,10 @@ export const DayDetailPanel: React.FC<DayDetailPanelProps> = ({
 
                 {goal && (
                   <div
-                    aria-label={`${cat.name} ${goal.period} goal progress`}
+                    aria-label={t('ui.dayDetail.goalProgressAria', {
+                      name: getLocalizedCategoryName(cat.name, t),
+                      period: goal.period === 'weekly' ? t('ui.dayDetail.weeklyPeriod') : t('ui.dayDetail.dailyPeriod'),
+                    })}
                     style={{ display: 'flex', flexDirection: 'column', gap: 5 }}
                   >
                     <div
@@ -1143,7 +1147,7 @@ export const DayDetailPanel: React.FC<DayDetailPanelProps> = ({
                             check_circle
                           </span>
                         )}
-                        {goal.period === 'weekly' ? 'Weekly goal' : 'Daily goal'}:{' '}
+                        {goal.period === 'weekly' ? t('ui.dayDetail.weeklyGoal') : t('ui.dayDetail.dailyGoal')}:{' '}
                         {goal.current}/{goal.target}
                         {cat.unit ? ` ${cat.unit}` : ''}
                       </span>
@@ -1204,7 +1208,7 @@ export const DayDetailPanel: React.FC<DayDetailPanelProps> = ({
                     >
                       timer
                     </span>
-                    <span style={{ fontSize: 16, fontWeight: 700 }}>{cat.name}</span>
+                    <span style={{ fontSize: 16, fontWeight: 700 }}>{getLocalizedCategoryName(cat.name, t)}</span>
                   </div>
                   <span
                     style={{
@@ -1224,7 +1228,7 @@ export const DayDetailPanel: React.FC<DayDetailPanelProps> = ({
                     style={{ borderRadius: 10, padding: '6px 10px', height: 34, width: 'auto' }}
                     onClick={() => handleSetHabitValue(cat, Math.max(0, mins - 1))}
                     disabled={mins <= 0}
-                    title="Decrease by 1 minute"
+                    title={t('ui.dayDetail.decreaseBy1Min')}
                   >
                     <span className="material-symbols-rounded" style={{ fontSize: 16 }}>
                       remove
@@ -1242,7 +1246,7 @@ export const DayDetailPanel: React.FC<DayDetailPanelProps> = ({
                         const newHrs = Math.max(0, parseInt(e.target.value, 10) || 0);
                         handleSetHabitValue(cat, newHrs * 60 + remMins);
                       }}
-                      title="Hours"
+                      title={t('ui.dayDetail.hoursTitle')}
                     />
                     <span className="duration-timebox-label">h</span>
                     <span className="duration-timebox-sep">:</span>
@@ -1256,7 +1260,7 @@ export const DayDetailPanel: React.FC<DayDetailPanelProps> = ({
                         const newMins = Math.max(0, parseInt(e.target.value, 10) || 0);
                         handleSetHabitValue(cat, hrs * 60 + newMins);
                       }}
-                      title="Minutes"
+                      title={t('ui.dayDetail.minutesTitle')}
                     />
                     <span className="duration-timebox-label">m</span>
                   </div>
@@ -1266,7 +1270,7 @@ export const DayDetailPanel: React.FC<DayDetailPanelProps> = ({
                     className="m3-icon-btn-tonal"
                     style={{ borderRadius: 10, padding: '6px 10px', height: 34, width: 'auto' }}
                     onClick={() => handleSetHabitValue(cat, mins + 1)}
-                    title="Increase by 1 minute"
+                    title={t('ui.dayDetail.increaseBy1Min')}
                   >
                     <span className="material-symbols-rounded" style={{ fontSize: 16 }}>
                       add
@@ -1280,16 +1284,19 @@ export const DayDetailPanel: React.FC<DayDetailPanelProps> = ({
                       className="tag-chip"
                       style={{ color: 'var(--md-sys-color-error)', marginLeft: 'auto' }}
                       onClick={() => handleSetHabitValue(cat, 0)}
-                      title="Reset duration"
+                      title={t('ui.dayDetail.resetDurationTitle')}
                     >
-                      Reset
+                      {t('ui.dayDetail.reset')}
                     </button>
                   )}
                 </div>
 
                 {goal && (
                   <div
-                    aria-label={`${cat.name} ${goal.period} goal progress`}
+                    aria-label={t('ui.dayDetail.goalProgressAria', {
+                      name: getLocalizedCategoryName(cat.name, t),
+                      period: goal.period === 'weekly' ? t('ui.dayDetail.weeklyPeriod') : t('ui.dayDetail.dailyPeriod'),
+                    })}
                     style={{
                       display: 'flex',
                       flexDirection: 'column',
@@ -1313,7 +1320,7 @@ export const DayDetailPanel: React.FC<DayDetailPanelProps> = ({
                             check_circle
                           </span>
                         )}
-                        {goal.period === 'weekly' ? 'Weekly goal' : 'Daily goal'}:{' '}
+                        {goal.period === 'weekly' ? t('ui.dayDetail.weeklyGoal') : t('ui.dayDetail.dailyGoal')}:{' '}
                         {formatDurationMinutes(goal.current)} / {formatDurationMinutes(goal.target)}
                       </span>
                       <span>{goal.pct}%</span>
@@ -1388,14 +1395,14 @@ export const DayDetailPanel: React.FC<DayDetailPanelProps> = ({
                   >
                     {isEmotion ? 'sentiment_satisfied' : 'sell'}
                   </span>
-                  <span style={{ fontSize: 16, fontWeight: 700 }}>{cat.name}</span>
+                  <span style={{ fontSize: 16, fontWeight: 700 }}>{getLocalizedCategoryName(cat.name, t)}</span>
                 </div>
                 <button
                   type="button"
                   className="m3-icon-btn-tonal"
                   onClick={() => setOpenAddTagCat(isAdding ? null : cat.id)}
-                  title={`Add tag to ${cat.name}`}
-                  aria-label={`Add tag to ${cat.name}`}
+                  title={t('ui.dayDetail.addTagToCategory', { name: getLocalizedCategoryName(cat.name, t) })}
+                  aria-label={t('ui.dayDetail.addTagToCategory', { name: getLocalizedCategoryName(cat.name, t) })}
                 >
                   <span className="material-symbols-rounded" style={{ fontSize: 18 }}>
                     {isAdding ? 'close' : 'add'}
@@ -1420,7 +1427,7 @@ export const DayDetailPanel: React.FC<DayDetailPanelProps> = ({
                         handleCreateCustomTag(cat);
                       }
                     }}
-                    placeholder={`New ${cat.name.toLowerCase()} tag...`}
+                    placeholder={t('ui.dayDetail.newCategoryTagPlaceholder', { name: getLocalizedCategoryName(cat.name, t).toLowerCase() })}
                     style={{
                       flex: 1,
                       background: 'var(--md-sys-color-surface)',
@@ -1438,7 +1445,7 @@ export const DayDetailPanel: React.FC<DayDetailPanelProps> = ({
                     onClick={() => handleCreateCustomTag(cat)}
                     style={{ padding: '6px 14px', fontSize: 13 }}
                   >
-                    Add
+                    {t('ui.dayDetail.add')}
                   </button>
                 </div>
               )}
@@ -1505,7 +1512,7 @@ export const DayDetailPanel: React.FC<DayDetailPanelProps> = ({
               >
                 sentiment_satisfied
               </span>
-              <span style={{ fontSize: 16, fontWeight: 700 }}>Emotions</span>
+              <span style={{ fontSize: 16, fontWeight: 700 }}>{t('defaultCategories.emotions')}</span>
             </div>
             <div className="chip-group">
               {selectedEmotions.map((emotion) => (
@@ -1547,7 +1554,7 @@ export const DayDetailPanel: React.FC<DayDetailPanelProps> = ({
               >
                 photo_library
               </span>
-              <span style={{ fontSize: 16, fontWeight: 700 }}>Photo Memories</span>
+              <span style={{ fontSize: 16, fontWeight: 700 }}>{t('ui.dayDetail.photoMemories')}</span>
             </div>
             <span style={{ fontSize: 12, color: 'var(--md-sys-color-outline)' }}>
               {images.length}/4
@@ -1602,7 +1609,7 @@ export const DayDetailPanel: React.FC<DayDetailPanelProps> = ({
                           setPreviewIndex(i);
                         }
                       }}
-                      title="Click to enlarge"
+                      title={t('ui.dayDetail.clickToEnlarge')}
                       style={{
                         width: '100%',
                         height: '100%',
@@ -1612,7 +1619,7 @@ export const DayDetailPanel: React.FC<DayDetailPanelProps> = ({
                     >
                       <SafePhotoImage
                         img={img}
-                        alt={`Memory ${i + 1}`}
+                        alt={t('ui.dayDetail.memoryAlt', { index: i + 1 })}
                         style={{
                           width: '100%',
                           height: '100%',
@@ -1643,12 +1650,12 @@ export const DayDetailPanel: React.FC<DayDetailPanelProps> = ({
                       >
                         phone_android
                       </span>
-                      <span>Device photo</span>
+                      <span>{t('ui.dayDetail.devicePhoto')}</span>
                     </div>
                   )}
                   <button
                     type="button"
-                    aria-label={`Remove photo ${i + 1}`}
+                    aria-label={t('ui.dayDetail.removePhotoAria', { index: i + 1 })}
                     onClick={() =>
                       setImages((prev) => prev.filter((_, idx) => idx !== i))
                     }
@@ -1693,7 +1700,7 @@ export const DayDetailPanel: React.FC<DayDetailPanelProps> = ({
                 <span className="material-symbols-rounded" style={{ fontSize: 22 }}>
                   add_a_photo
                 </span>
-                <span style={{ fontSize: 11 }}>Add Photo</span>
+                <span style={{ fontSize: 11 }}>{t('ui.dayDetail.addPhoto')}</span>
                 <input
                   type="file"
                   accept="image/jpeg,image/png,image/webp,image/gif,image/avif,image/heic,image/heif"
@@ -1723,7 +1730,7 @@ export const DayDetailPanel: React.FC<DayDetailPanelProps> = ({
               >
                 monitor_heart
               </span>
-              <span style={{ fontSize: 16, fontWeight: 700 }}>Health &amp; Biometrics</span>
+              <span style={{ fontSize: 16, fontWeight: 700 }}>{t('ui.dayDetail.healthBiometrics')}</span>
             </div>
 
             <div
@@ -1742,7 +1749,7 @@ export const DayDetailPanel: React.FC<DayDetailPanelProps> = ({
                   }}
                 >
                   <div style={{ fontSize: 11, color: 'var(--md-sys-color-outline)', fontWeight: 600 }}>
-                    Sleep
+                    {t('defaultCategories.sleep')}
                   </div>
                   <div style={{ fontSize: 15, fontWeight: 700 }}>
                     {formatDurationMinutes(entry.health_metrics.sleep_minutes)}
@@ -1751,14 +1758,14 @@ export const DayDetailPanel: React.FC<DayDetailPanelProps> = ({
                     entry.health_metrics.rem_sleep_min != null) && (
                     <div style={{ fontSize: 10.5, color: 'var(--md-sys-color-on-surface-variant)' }}>
                       {entry.health_metrics.deep_sleep_min != null
-                        ? `Deep ${formatDurationMinutes(entry.health_metrics.deep_sleep_min)}`
+                        ? `${t('ui.dayDetail.deepSleep')} ${formatDurationMinutes(entry.health_metrics.deep_sleep_min)}`
                         : ''}
                       {entry.health_metrics.deep_sleep_min != null &&
                       entry.health_metrics.rem_sleep_min != null
                         ? ' · '
                         : ''}
                       {entry.health_metrics.rem_sleep_min != null
-                        ? `REM ${formatDurationMinutes(entry.health_metrics.rem_sleep_min)}`
+                        ? `${t('ui.dayDetail.remSleep')} ${formatDurationMinutes(entry.health_metrics.rem_sleep_min)}`
                         : ''}
                     </div>
                   )}
@@ -1774,7 +1781,7 @@ export const DayDetailPanel: React.FC<DayDetailPanelProps> = ({
                   }}
                 >
                   <div style={{ fontSize: 11, color: 'var(--md-sys-color-outline)', fontWeight: 600 }}>
-                    Steps
+                    {t('ui.dayDetail.steps')}
                   </div>
                   <div style={{ fontSize: 15, fontWeight: 700 }}>
                     {Math.round(entry.health_metrics.steps).toLocaleString()}
@@ -1791,7 +1798,7 @@ export const DayDetailPanel: React.FC<DayDetailPanelProps> = ({
                   }}
                 >
                   <div style={{ fontSize: 11, color: 'var(--md-sys-color-outline)', fontWeight: 600 }}>
-                    Active Energy
+                    {t('ui.dayDetail.activeEnergy')}
                   </div>
                   <div style={{ fontSize: 15, fontWeight: 700 }}>
                     {Math.round(entry.health_metrics.active_kcal)} kcal
@@ -1808,7 +1815,7 @@ export const DayDetailPanel: React.FC<DayDetailPanelProps> = ({
                   }}
                 >
                   <div style={{ fontSize: 11, color: 'var(--md-sys-color-outline)', fontWeight: 600 }}>
-                    HRV (RMSSD)
+                    {t('ui.dayDetail.hrvRmssd')}
                   </div>
                   <div style={{ fontSize: 15, fontWeight: 700 }}>
                     {Math.round(entry.health_metrics.hrv_rmssd_ms)} ms
@@ -1825,7 +1832,7 @@ export const DayDetailPanel: React.FC<DayDetailPanelProps> = ({
                   }}
                 >
                   <div style={{ fontSize: 11, color: 'var(--md-sys-color-outline)', fontWeight: 600 }}>
-                    Resting HR
+                    {t('ui.dayDetail.restingHr')}
                   </div>
                   <div style={{ fontSize: 15, fontWeight: 700 }}>
                     {Math.round(entry.health_metrics.resting_hr)} bpm
@@ -1864,7 +1871,7 @@ export const DayDetailPanel: React.FC<DayDetailPanelProps> = ({
               >
                 edit_note
               </span>
-              <span style={{ fontSize: 16, fontWeight: 700 }}>Notes</span>
+              <span style={{ fontSize: 16, fontWeight: 700 }}>{t('ui.dayDetail.notes')}</span>
             </div>
             <div className="segmented-group">
               <button
@@ -1873,7 +1880,7 @@ export const DayDetailPanel: React.FC<DayDetailPanelProps> = ({
                 onClick={() => setNotesPreview(false)}
                 style={{ padding: '4px 10px', fontSize: 12 }}
               >
-                Edit
+                {t('common.edit')}
               </button>
               <button
                 type="button"
@@ -1881,7 +1888,7 @@ export const DayDetailPanel: React.FC<DayDetailPanelProps> = ({
                 onClick={() => setNotesPreview(true)}
                 style={{ padding: '4px 10px', fontSize: 12 }}
               >
-                Preview
+                {t('ui.dayDetail.preview')}
               </button>
             </div>
           </div>
@@ -1890,7 +1897,7 @@ export const DayDetailPanel: React.FC<DayDetailPanelProps> = ({
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
               <div
                 role="toolbar"
-                aria-label="Markdown formatting toolbar"
+                aria-label={t('ui.dayDetail.markdownToolbarAria')}
                 style={{
                   display: 'flex',
                   flexWrap: 'wrap',
@@ -1903,12 +1910,12 @@ export const DayDetailPanel: React.FC<DayDetailPanelProps> = ({
               >
                 {(
                   [
-                    { action: 'bold', icon: 'format_bold', label: 'Bold' },
-                    { action: 'italic', icon: 'format_italic', label: 'Italic' },
-                    { action: 'strike', icon: 'format_strikethrough', label: 'Strikethrough' },
-                    { action: 'bullet', icon: 'format_list_bulleted', label: 'Bullet list' },
-                    { action: 'numbered', icon: 'format_list_numbered', label: 'Numbered list' },
-                    { action: 'link', icon: 'link', label: 'Insert link' },
+                    { action: 'bold', icon: 'format_bold', label: t('ui.dayDetail.mdBold') },
+                    { action: 'italic', icon: 'format_italic', label: t('ui.dayDetail.mdItalic') },
+                    { action: 'strike', icon: 'format_strikethrough', label: t('ui.dayDetail.mdStrike') },
+                    { action: 'bullet', icon: 'format_list_bulleted', label: t('ui.dayDetail.mdBullet') },
+                    { action: 'numbered', icon: 'format_list_numbered', label: t('ui.dayDetail.mdNumbered') },
+                    { action: 'link', icon: 'link', label: t('ui.dayDetail.mdLink') },
                   ] as const
                 ).map((tool) => (
                   <button
@@ -1931,7 +1938,7 @@ export const DayDetailPanel: React.FC<DayDetailPanelProps> = ({
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
                 rows={4}
-                placeholder="Write your thoughts... (Markdown supported)"
+                placeholder={t('ui.dayDetail.notesPlaceholder')}
                 style={{
                   width: '100%',
                   background: 'var(--md-sys-color-surface)',
@@ -1961,7 +1968,7 @@ export const DayDetailPanel: React.FC<DayDetailPanelProps> = ({
                 <MarkdownView content={notes} />
               ) : (
                 <span style={{ color: 'var(--md-sys-color-outline)' }}>
-                  No notes written yet. Tap Edit above to write with Markdown.
+                  {t('ui.dayDetail.noNotesYet')}
                 </span>
               )}
             </div>
@@ -1994,16 +2001,16 @@ export const DayDetailPanel: React.FC<DayDetailPanelProps> = ({
           }}
         >
           {saving
-            ? 'Saving...'
+            ? t('ui.dayDetail.saving')
             : isDirty
-              ? 'Unsaved changes'
+              ? t('ui.dayDetail.unsavedChanges')
               : autoSaveState === 'saved'
-                ? 'Saved'
+                ? t('ui.dayDetail.saved')
                 : ''}
         </div>
         <div style={{ display: 'flex', gap: 10 }}>
           <button type="button" className="m3-btn-outlined" onClick={guardedClose}>
-            Cancel
+            {t('common.cancel')}
           </button>
           <button
             type="button"
@@ -2014,7 +2021,7 @@ export const DayDetailPanel: React.FC<DayDetailPanelProps> = ({
             <span className="material-symbols-rounded" style={{ fontSize: 18 }}>
               check
             </span>
-            {saving ? 'Saving...' : 'Save Entry'}
+            {saving ? t('ui.dayDetail.saving') : t('ui.dayDetail.saveEntry')}
           </button>
         </div>
       </div>
@@ -2065,7 +2072,7 @@ export const DayDetailPanel: React.FC<DayDetailPanelProps> = ({
                 type="button"
                 className="m3-icon-btn"
                 style={{ color: 'var(--md-sys-color-error)', width: 40, height: 40 }}
-                title="Delete Photo"
+                title={t('ui.dayDetail.deletePhotoTitle')}
                 onClick={() => {
                   const idxToRemove = previewIndex;
                   setImages((prev) => prev.filter((_, idx) => idx !== idxToRemove));
@@ -2082,7 +2089,7 @@ export const DayDetailPanel: React.FC<DayDetailPanelProps> = ({
                 type="button"
                 className="m3-icon-btn"
                 style={{ color: '#fff', width: 40, height: 40 }}
-                title="Close"
+                title={t('common.close')}
                 onClick={() => setPreviewIndex(null)}
               >
                 <span className="material-symbols-rounded">close</span>
@@ -2126,7 +2133,7 @@ export const DayDetailPanel: React.FC<DayDetailPanelProps> = ({
                   backdropFilter: 'blur(4px)',
                   transition: 'background 0.2s',
                 }}
-                title="Previous photo"
+                title={t('ui.dayDetail.prevPhotoTitle')}
               >
                 <span className="material-symbols-rounded" style={{ fontSize: 28 }}>
                   chevron_left
@@ -2136,7 +2143,7 @@ export const DayDetailPanel: React.FC<DayDetailPanelProps> = ({
 
             <SafePhotoImage
               img={images[previewIndex]}
-              alt={`Enlarged Memory ${previewIndex + 1}`}
+              alt={t('ui.dayDetail.enlargedMemoryAlt', { index: previewIndex + 1 })}
               style={{
                 maxWidth: '100%',
                 maxHeight: 'calc(100vh - 140px)',
@@ -2168,7 +2175,7 @@ export const DayDetailPanel: React.FC<DayDetailPanelProps> = ({
                   backdropFilter: 'blur(4px)',
                   transition: 'background 0.2s',
                 }}
-                title="Next photo"
+                title={t('ui.dayDetail.nextPhotoTitle')}
               >
                 <span className="material-symbols-rounded" style={{ fontSize: 28 }}>
                   chevron_right

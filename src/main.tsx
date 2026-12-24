@@ -1,6 +1,7 @@
 import React, { Suspense, lazy } from 'react';
 import ReactDOM from 'react-dom/client';
 import './styles/m3-theme.css';
+import './i18n';
 
 const pathname = typeof window !== 'undefined' ? window.location.pathname : '';
 const widgetMatch = pathname.startsWith('/widget/view/')

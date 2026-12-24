@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import * as echarts from 'echarts/core';
 import {
   BarChart,
@@ -138,6 +139,7 @@ export const EChartBox: React.FC<EChartBoxProps> = ({
   ariaLabel,
   resetKey,
 }) => {
+  const { t } = useTranslation();
   const containerRef = useRef<HTMLDivElement | null>(null);
   const instanceRef = useRef<echarts.ECharts | null>(null);
   const clickHandlerRef = useRef(onPointClick);
@@ -250,8 +252,8 @@ export const EChartBox: React.FC<EChartBoxProps> = ({
           type="button"
           className="m3-icon-btn"
           onClick={handleSavePng}
-          title="Save chart as PNG"
-          aria-label={`Save ${exportName} as PNG`}
+          title={t('ui.chart.savePng')}
+          aria-label={t('ui.chart.saveNamedPng', { name: exportName })}
           style={{
             position: 'absolute',
             top: -4,
@@ -272,7 +274,7 @@ export const EChartBox: React.FC<EChartBoxProps> = ({
       <div
         ref={containerRef}
         role="img"
-        aria-label={ariaLabel || exportName || 'Analytics chart'}
+        aria-label={ariaLabel || exportName || t('ui.chart.analyticsChart')}
         style={{ width: '100%', height }}
       />
     </div>

@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { AuthService } from '../services/authService';
 import {
   isSafeRasterDataUrl,
@@ -256,6 +257,7 @@ export function renderWidgetIcon(
  * Renders with a transparent alpha channel and streams live telemetry over WebSocket v2.
  */
 export const WidgetOverlayView: React.FC<{ widgetId: string }> = ({ widgetId }) => {
+  const { t } = useTranslation();
   const [widget, setWidget] = useState<TelemetryWidget | null>(null);
   const [bpm, setBpm] = useState<number | null>(null);
   const [battery, setBattery] = useState<number | null>(null);
@@ -368,7 +370,7 @@ export const WidgetOverlayView: React.FC<{ widgetId: string }> = ({ widgetId }) 
           `${baseUrl}/widgets/public/${encodeURIComponent(widgetId)}${tokenQuery}`,
         );
         if (!res.ok) {
-          if (active) setError(`Widget not found (${res.status})`);
+          if (active) setError(t('hr.overlay.widgetNotFound', { status: res.status }));
           return;
         }
         const data = await res.json();
@@ -384,7 +386,7 @@ export const WidgetOverlayView: React.FC<{ widgetId: string }> = ({ widgetId }) 
           setError(null);
         }
       } catch {
-        if (active) setError('Unable to load widget configuration');
+        if (active) setError(t('hr.overlay.loadError'));
       }
 
       const connectStream = () => {
@@ -465,7 +467,7 @@ export const WidgetOverlayView: React.FC<{ widgetId: string }> = ({ widgetId }) 
       if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
       if (ws) ws.close();
     };
-  }, [widgetId]);
+  }, [widgetId, t]);
 
   if (error) {
     return (
@@ -575,7 +577,7 @@ export const WidgetOverlayView: React.FC<{ widgetId: string }> = ({ widgetId }) 
             {activeThresholdImage ? (
               <img
                 src={activeThresholdImage}
-                alt="BPM threshold"
+                alt={t('hr.overlay.bpmThresholdAlt')}
                 className="telemetry-widget-threshold-img"
                 style={{
                   width: '0.95em',
@@ -615,7 +617,7 @@ export const WidgetOverlayView: React.FC<{ widgetId: string }> = ({ widgetId }) 
                 textShadow: '0 1px 6px rgba(0,0,0,0.5)',
               }}
             >
-              BPM
+              {t('hr.overlay.bpmLabel')}
             </span>
           )}
         </div>

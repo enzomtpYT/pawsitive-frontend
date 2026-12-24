@@ -1,4 +1,6 @@
 import React, { useEffect, useState, useSyncExternalStore } from 'react';
+import { Trans, useTranslation } from 'react-i18next';
+import { getLocalizedCategoryName } from '../utils/categoryI18n';
 import {
   ApiTokenInfo,
   AuthSessionInfo,
@@ -26,12 +28,12 @@ import { WearableSettingsSection } from './WearableSettingsSection';
 
 type SettingsSubTab = 'general' | 'tracking' | 'wearables' | 'security' | 'data';
 
-const SETTINGS_TABS: { id: SettingsSubTab; label: string; icon: string }[] = [
-  { id: 'general', label: 'General', icon: 'tune' },
-  { id: 'tracking', label: 'Tracking', icon: 'sell' },
-  { id: 'wearables', label: 'Wearables', icon: 'watch' },
-  { id: 'security', label: 'Security & API', icon: 'shield_lock' },
-  { id: 'data', label: 'Data', icon: 'database' },
+const SETTINGS_TABS: { id: SettingsSubTab; labelKey: string; icon: string }[] = [
+  { id: 'general', labelKey: 'set.tabs.general', icon: 'tune' },
+  { id: 'tracking', labelKey: 'set.tabs.tracking', icon: 'sell' },
+  { id: 'wearables', labelKey: 'set.tabs.wearables', icon: 'watch' },
+  { id: 'security', labelKey: 'set.tabs.security', icon: 'shield_lock' },
+  { id: 'data', labelKey: 'set.tabs.data', icon: 'database' },
 ];
 
 const TAG_PREVIEW_LIMIT = 14;
@@ -60,14 +62,14 @@ interface SettingsViewProps {
   onDeduplicate?: () => Promise<{ tagsRemoved: number; categoriesRemoved: number; entriesCleaned: number }>;
 }
 
-const WEEKDAY_CHIPS: { isoDay: number; label: string; full: string }[] = [
-  { isoDay: 1, label: 'M', full: 'Monday' },
-  { isoDay: 2, label: 'T', full: 'Tuesday' },
-  { isoDay: 3, label: 'W', full: 'Wednesday' },
-  { isoDay: 4, label: 'T', full: 'Thursday' },
-  { isoDay: 5, label: 'F', full: 'Friday' },
-  { isoDay: 6, label: 'S', full: 'Saturday' },
-  { isoDay: 7, label: 'S', full: 'Sunday' },
+const WEEKDAY_CHIPS: { isoDay: number; labelKey: string; fullKey: string }[] = [
+  { isoDay: 1, labelKey: 'set.weekdays.monShort', fullKey: 'set.weekdays.monFull' },
+  { isoDay: 2, labelKey: 'set.weekdays.tueShort', fullKey: 'set.weekdays.tueFull' },
+  { isoDay: 3, labelKey: 'set.weekdays.wedShort', fullKey: 'set.weekdays.wedFull' },
+  { isoDay: 4, labelKey: 'set.weekdays.thuShort', fullKey: 'set.weekdays.thuFull' },
+  { isoDay: 5, labelKey: 'set.weekdays.friShort', fullKey: 'set.weekdays.friFull' },
+  { isoDay: 6, labelKey: 'set.weekdays.satShort', fullKey: 'set.weekdays.satFull' },
+  { isoDay: 7, labelKey: 'set.weekdays.sunShort', fullKey: 'set.weekdays.sunFull' },
 ];
 
 export const SettingsView: React.FC<SettingsViewProps> = ({
@@ -93,6 +95,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onSessionTerminated,
   onDeduplicate,
 }) => {
+  const { t, i18n } = useTranslation();
   const [activeSubTab, setActiveSubTab] = useState<SettingsSubTab>('general');
 
   // Custom palette drawer
@@ -129,7 +132,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     NotificationServiceInstance.getPermission(),
   );
   const [newReminderTime, setNewReminderTime] = useState('20:00');
-  const [newReminderMessage, setNewReminderMessage] = useState('How was your day today?');
+  const [newReminderMessage, setNewReminderMessage] = useState(() => t('set.reminders.defaultMessage'));
   const [newReminderDays, setNewReminderDays] = useState<number[]>([1, 2, 3, 4, 5, 6, 7]);
   const [newReminderSkipIfLogged, setNewReminderSkipIfLogged] = useState<boolean>(false);
   const [editingReminderId, setEditingReminderId] = useState<string | null>(null);
@@ -155,7 +158,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [createdRawToken, setCreatedRawToken] = useState<string | null>(null);
   const [copiedToken, setCopiedToken] = useState(false);
   const [tokenStatus, setTokenStatus] = useState<string | null>(null);
-  const [backupStatus, setBackupStatus] = useState<string | null>(null);
+  const [backupStatus, setBackupStatus] = useState<{ text: string; isError: boolean } | null>(null);
 
   // Version & Server Compatibility
   const [serverCompat, setServerCompat] = useState<{
@@ -214,7 +217,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     setVaultError(null);
     setVaultNotice(null);
     if (!vaultPass.trim()) {
-      setVaultError('Enter your vault passphrase first, then choose your recovery kit JSON.');
+      setVaultError(t('set.e2ee.errRecoveryPassphraseFirst'));
       return;
     }
     setVaultBusy(true);
@@ -222,21 +225,21 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       const jsonText = await file.text();
       const ok = await E2eeService.unlockWithRecoveryKit(jsonText, vaultPass);
       if (!ok) {
-        setVaultError('Invalid recovery kit or wrong passphrase.');
+        setVaultError(t('set.e2ee.errInvalidRecoveryKit'));
       } else {
         setVaultPass('');
-        setVaultNotice('Vault unlocked via recovery kit — syncing encrypted entries.');
+        setVaultNotice(t('set.e2ee.noticeUnlockedViaKit'));
         await onSyncNow(true);
       }
     } catch (err) {
-      setVaultError(err instanceof Error ? err.message : 'Recovery kit unlock failed.');
+      setVaultError(err instanceof Error ? err.message : t('set.e2ee.errRecoveryKitFailed'));
     } finally {
       setVaultBusy(false);
     }
   };
 
   const handleRevokeAllSessions = async () => {
-    if (!window.confirm('Revoke all active sessions across all devices and sign out here?')) {
+    if (!window.confirm(t('set.account.confirmRevokeAll'))) {
       return;
     }
     setAccountSecurityBusy(true);
@@ -249,23 +252,23 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         onLogout();
       }
     } catch (err) {
-      setAccountSecurityNotice(err instanceof Error ? err.message : 'Failed to revoke sessions.');
+      setAccountSecurityNotice(err instanceof Error ? err.message : t('set.account.errRevokeFailed'));
     } finally {
       setAccountSecurityBusy(false);
     }
   };
 
   const handleUnlinkProvider = async (providerName: string) => {
-    if (!window.confirm(`Unlink "${providerName}" from your account?`)) return;
+    if (!window.confirm(t('set.account.confirmUnlink', { provider: providerName }))) return;
     setAccountSecurityBusy(true);
     setAccountSecurityNotice(null);
     try {
       await AuthService.unlinkProvider(providerName);
       const refreshed = await AuthService.listProviders();
       setProviders(refreshed);
-      setAccountSecurityNotice(`Unlinked ${providerName}.`);
+      setAccountSecurityNotice(t('set.account.noticeUnlinked', { provider: providerName }));
     } catch (err) {
-      setAccountSecurityNotice(err instanceof Error ? err.message : 'Failed to unlink provider.');
+      setAccountSecurityNotice(err instanceof Error ? err.message : t('set.account.errUnlinkFailed'));
     } finally {
       setAccountSecurityBusy(false);
     }
@@ -283,7 +286,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         onLogout();
       }
     } catch (err) {
-      setAccountSecurityNotice(err instanceof Error ? err.message : 'Failed to delete account.');
+      setAccountSecurityNotice(err instanceof Error ? err.message : t('set.account.errDeleteFailed'));
       setAccountSecurityBusy(false);
     }
   };
@@ -295,15 +298,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     const perm = await NotificationServiceInstance.requestPermission();
     setNotifPermission(perm);
     if (perm === 'granted') {
-      NotificationServiceInstance.sendNotification('Pawsitive Notifications Enabled', {
-        body: 'Daily reminders are active and will notify you at your scheduled times.',
+      NotificationServiceInstance.sendNotification(t('set.reminders.notifEnabledTitle'), {
+        body: t('set.reminders.notifEnabledBody'),
       });
     }
   };
 
   const handleTestNotification = () => {
-    NotificationServiceInstance.sendNotification('Daily Mood Check-in', {
-      body: 'This is a test reminder from Pawsitive.',
+    NotificationServiceInstance.sendNotification(t('set.reminders.testNotifTitle'), {
+      body: t('set.reminders.testNotifBody'),
     });
   };
 
@@ -311,8 +314,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     const now = Date.now();
     const newRem: Reminder = {
       id: crypto.randomUUID(),
-      title: 'Daily Reminder',
-      body: newReminderMessage.trim() || 'How was your day today?',
+      title: t('set.reminders.defaultTitle'),
+      body: newReminderMessage.trim() || t('set.reminders.defaultMessage'),
       time: newReminderTime || '20:00',
       days: newReminderDays.length > 0 ? [...newReminderDays].sort((a, b) => a - b) : [1, 2, 3, 4, 5, 6, 7],
       skip_if_logged: newReminderSkipIfLogged,
@@ -403,7 +406,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     a.click();
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
     setVaultNotice(
-      `${noticePrefix} Recovery kit "${fileName}" downloaded. Keep it outside this browser — without it, a forgotten passphrase cannot be recovered.`,
+      t('set.e2ee.noticeRecoveryKitDownloaded', { prefix: noticePrefix, fileName }),
     );
   };
 
@@ -411,25 +414,25 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     setVaultError(null);
     setVaultNotice(null);
     if (!vaultPass.trim()) {
-      setVaultError('Passphrase cannot be empty or whitespace-only.');
+      setVaultError(t('set.e2ee.errPassphraseEmpty'));
       return;
     }
     if (vaultPass.length < 8) {
-      setVaultError('Passphrase must be at least 8 characters.');
+      setVaultError(t('set.e2ee.errPassphraseMinLength'));
       return;
     }
     if (vaultPass !== vaultConfirm) {
-      setVaultError('Passphrase confirmation does not match.');
+      setVaultError(t('set.e2ee.errPassphraseMismatch'));
       return;
     }
     setVaultBusy(true);
     try {
       await SyncService.enableJournalEncryption(vaultPass);
-      await downloadRecoveryKit('Journal encrypted and synced.');
+      await downloadRecoveryKit(t('set.e2ee.noticeEncryptedAndSynced'));
       setVaultPass('');
       setVaultConfirm('');
     } catch (err) {
-      setVaultError(err instanceof Error ? err.message : 'Failed to enable encryption');
+      setVaultError(err instanceof Error ? err.message : t('set.e2ee.errEnableFailed'));
     } finally {
       setVaultBusy(false);
     }
@@ -439,21 +442,21 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     setVaultError(null);
     setVaultNotice(null);
     if (!vaultPass.trim()) {
-      setVaultError('Enter your vault passphrase.');
+      setVaultError(t('set.e2ee.errEnterPassphrase'));
       return;
     }
     setVaultBusy(true);
     try {
       const ok = await E2eeService.unlockWithPassphrase(vaultPass);
       if (!ok) {
-        setVaultError('Wrong passphrase.');
+        setVaultError(t('set.e2ee.errWrongPassphrase'));
       } else {
         setVaultPass('');
-        setVaultNotice('Vault unlocked — syncing encrypted days.');
+        setVaultNotice(t('set.e2ee.noticeUnlocked'));
         await onSyncNow(true);
       }
     } catch (err) {
-      setVaultError(err instanceof Error ? err.message : 'Unlock failed');
+      setVaultError(err instanceof Error ? err.message : t('set.e2ee.errUnlockFailed'));
     } finally {
       setVaultBusy(false);
     }
@@ -461,14 +464,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   const handleDisableVault = async () => {
     if (vaultStatus !== 'unlocked') {
-      setVaultError('Unlock your vault before disabling encryption.');
+      setVaultError(t('set.e2ee.errUnlockBeforeDisable'));
       return;
     }
-    if (
-      !window.confirm(
-        'Disable end-to-end encryption? Your journal will be re-synced to the server IN PLAINTEXT and wrapped key material will be deleted. Continue?',
-      )
-    ) {
+    if (!window.confirm(t('set.e2ee.confirmDisable'))) {
       return;
     }
     setVaultError(null);
@@ -476,9 +475,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     setVaultBusy(true);
     try {
       await SyncService.disableJournalEncryption();
-      setVaultNotice('Encryption disabled. Journal is now synced as plaintext.');
+      setVaultNotice(t('set.e2ee.noticeDisabled'));
     } catch (err) {
-      setVaultError(err instanceof Error ? err.message : 'Failed to disable encryption');
+      setVaultError(err instanceof Error ? err.message : t('set.e2ee.errDisableFailed'));
     } finally {
       setVaultBusy(false);
     }
@@ -489,52 +488,52 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     scopes: { id: string; label: string; desc: string }[];
   }[] = [
     {
-      group: 'Wearable & Telemetry',
+      group: t('set.tokens.groupWearable'),
       scopes: [
         {
           id: 'telemetry:write',
-          label: 'Telemetry · Ingest',
-          desc: 'Push live heart rate & battery data (Smartwatches, BLE). Zero diary access.',
+          label: t('set.tokens.scopeTelemetryWriteLabel'),
+          desc: t('set.tokens.scopeTelemetryWriteDesc'),
         },
         {
           id: 'telemetry:read',
-          label: 'Telemetry · Read',
-          desc: 'Read real-time & historical heart rate, battery, and statistics.',
+          label: t('set.tokens.scopeTelemetryReadLabel'),
+          desc: t('set.tokens.scopeTelemetryReadDesc'),
         },
         {
           id: 'telemetry:all',
-          label: 'Telemetry · Full',
-          desc: 'Full telemetry read/write, ingestion pause, and overlay widget management.',
+          label: t('set.tokens.scopeTelemetryAllLabel'),
+          desc: t('set.tokens.scopeTelemetryAllDesc'),
         },
       ],
     },
     {
-      group: 'Diary & Journal',
+      group: t('set.tokens.groupDiary'),
       scopes: [
         {
           id: 'diary:read',
-          label: 'Diary · Read Only',
-          desc: 'Read entries, mood, tags, attachments & E2EE key slots.',
+          label: t('set.tokens.scopeDiaryReadLabel'),
+          desc: t('set.tokens.scopeDiaryReadDesc'),
         },
         {
           id: 'diary:sync',
-          label: 'Diary · Full Sync',
-          desc: 'Two-way sync for entries, photos, tags, palettes, settings & E2EE vault.',
+          label: t('set.tokens.scopeDiarySyncLabel'),
+          desc: t('set.tokens.scopeDiarySyncDesc'),
         },
       ],
     },
     {
-      group: 'Backup & Admin',
+      group: t('set.tokens.groupBackup'),
       scopes: [
         {
           id: 'backup:export',
-          label: 'Backup · Export',
-          desc: 'Export complete encrypted account backup snapshots.',
+          label: t('set.tokens.scopeBackupExportLabel'),
+          desc: t('set.tokens.scopeBackupExportDesc'),
         },
         {
           id: '*',
-          label: 'Full Account Access',
-          desc: 'Unrestricted administrative access including token management.',
+          label: t('set.tokens.scopeFullLabel'),
+          desc: t('set.tokens.scopeFullDesc'),
         },
       ],
     },
@@ -601,11 +600,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const handleCreateToken = async () => {
     if (!tokenName.trim()) return;
     if (selectedScopes.length === 0) {
-      setTokenStatus('Select at least one scope for the token.');
+      setTokenStatus(t('set.tokens.errSelectScope'));
       return;
     }
     try {
-      setTokenStatus('Creating token...');
+      setTokenStatus(t('set.tokens.statusCreating'));
       let expiresInDays: number | null = null;
       if (tokenExpiryPreset === 'custom') {
         expiresInDays = Math.max(1, Math.min(3650, tokenCustomDays || 30));
@@ -628,7 +627,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       const updated = await AuthService.listApiTokens();
       setTokens(updated);
     } catch (err) {
-      setTokenStatus(err instanceof Error ? err.message : 'Failed to create token');
+      setTokenStatus(err instanceof Error ? err.message : t('set.tokens.errCreateFailed'));
     }
   };
 
@@ -646,14 +645,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const handleRevokeToken = async (id: string) => {
     try {
       setDeletingTokenId(id);
-      setTokenStatus('Deleting token...');
+      setTokenStatus(t('set.tokens.statusDeleting'));
       await AuthService.revokeApiToken(id);
       const updated = await AuthService.listApiTokens();
       setTokens(updated);
-      setTokenStatus('Token deleted.');
+      setTokenStatus(t('set.tokens.statusDeleted'));
       setTimeout(() => setTokenStatus(null), 3000);
     } catch (err) {
-      setTokenStatus(err instanceof Error ? err.message : 'Failed to delete token');
+      setTokenStatus(err instanceof Error ? err.message : t('set.tokens.errDeleteFailed'));
     } finally {
       setDeletingTokenId(null);
     }
@@ -662,15 +661,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const handleRefreshToken = async (id: string) => {
     try {
       setRefreshingTokenId(id);
-      setTokenStatus('Rotating token...');
+      setTokenStatus(t('set.tokens.statusRotating'));
       const refreshed = await AuthService.refreshApiToken(id);
       setCreatedRawToken(refreshed.raw_token || null);
       setCopiedToken(false);
       const updated = await AuthService.listApiTokens();
       setTokens(updated);
-      setTokenStatus('Token rotated. Copy the new secret above.');
+      setTokenStatus(t('set.tokens.statusRotated'));
     } catch (err) {
-      setTokenStatus(err instanceof Error ? err.message : 'Failed to rotate token');
+      setTokenStatus(err instanceof Error ? err.message : t('set.tokens.errRotateFailed'));
     } finally {
       setRefreshingTokenId(null);
     }
@@ -717,17 +716,17 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             return r;
           })();
       const parts: string[] = [];
-      if (res.tagsRemoved > 0) parts.push(`${res.tagsRemoved} duplicate tags merged`);
-      if (res.categoriesRemoved > 0) parts.push(`${res.categoriesRemoved} duplicate categories merged`);
-      if (res.entriesCleaned > 0) parts.push(`${res.entriesCleaned} entries cleaned`);
+      if (res.tagsRemoved > 0) parts.push(t('set.tracking.dedupTags', { count: res.tagsRemoved }));
+      if (res.categoriesRemoved > 0) parts.push(t('set.tracking.dedupCategories', { count: res.categoriesRemoved }));
+      if (res.entriesCleaned > 0) parts.push(t('set.tracking.dedupEntries', { count: res.entriesCleaned }));
       const msg =
         parts.length > 0
-          ? `Auto-deduplication complete: ${parts.join(', ')}.`
-          : 'All tracking categories and tags are already unique.';
+          ? t('set.tracking.dedupComplete', { details: parts.join(', ') })
+          : t('set.tracking.dedupUnique');
       setDedupStatus(msg);
       setTimeout(() => setDedupStatus(null), 5000);
     } catch (err) {
-      setDedupStatus(`Deduplication failed: ${err instanceof Error ? err.message : String(err)}`);
+      setDedupStatus(t('set.tracking.dedupFailed', { error: err instanceof Error ? err.message : String(err) }));
       setTimeout(() => setDedupStatus(null), 5000);
     } finally {
       setIsDeduplicating(false);
@@ -736,19 +735,25 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   const handleImportBackup = async (file: File) => {
     try {
-      setBackupStatus('Importing backup...');
+      setBackupStatus({ text: t('set.data.importing'), isError: false });
       const text = await file.text();
       const res = await SyncService.importBackupJson(text);
       // importBackupJson already runs deduplicateData() + syncAll(true); just refresh UI state
       await onSyncNow(false);
       const parts: string[] = [];
-      if (res.entriesImported > 0) parts.push(`${res.entriesImported} entries`);
-      if (res.tagsDeduplicated && res.tagsDeduplicated > 0) parts.push(`${res.tagsDeduplicated} duplicate tags merged`);
-      if (res.categoriesDeduplicated && res.categoriesDeduplicated > 0) parts.push(`${res.categoriesDeduplicated} categories merged`);
-      setBackupStatus(parts.length > 0 ? `Backup imported: ${parts.join(', ')}.` : 'Backup imported successfully.');
+      if (res.entriesImported > 0) parts.push(t('set.data.importedEntries', { count: res.entriesImported }));
+      if (res.tagsDeduplicated && res.tagsDeduplicated > 0) parts.push(t('set.data.importedTags', { count: res.tagsDeduplicated }));
+      if (res.categoriesDeduplicated && res.categoriesDeduplicated > 0) parts.push(t('set.data.importedCategories', { count: res.categoriesDeduplicated }));
+      setBackupStatus({
+        text: parts.length > 0 ? t('set.data.importedDetails', { details: parts.join(', ') }) : t('set.data.importedSuccess'),
+        isError: false,
+      });
       setTimeout(() => setBackupStatus(null), 5000);
     } catch (err) {
-      setBackupStatus(`Error: ${err instanceof Error ? err.message : 'Invalid backup JSON file.'}`);
+      setBackupStatus({
+        text: t('set.data.importError', { error: err instanceof Error ? err.message : t('set.data.invalidBackupJson') }),
+        isError: true,
+      });
       setTimeout(() => setBackupStatus(null), 5000);
     }
   };
@@ -787,14 +792,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <div>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                 <h2 style={{ margin: 0, fontSize: 16, fontWeight: 700 }}>
-                  {user.username || 'Pawsitive User'}
+                  {user.username || t('set.header.defaultUser')}
                 </h2>
                 <span style={{ fontSize: 12, color: 'var(--md-sys-color-on-surface-variant)' }}>
                   {user.email || user.id}
                 </span>
               </div>
               <div style={{ fontSize: 11.5, color: 'var(--md-sys-color-outline)', marginTop: 2 }}>
-                Last synced: {lastSyncTs > 0 ? new Date(lastSyncTs).toLocaleString() : 'Never'}
+                {t('set.header.lastSynced', {
+                  date: lastSyncTs > 0 ? new Date(lastSyncTs).toLocaleString(i18n.language) : t('set.header.never'),
+                })}
               </div>
             </div>
           </div>
@@ -808,7 +815,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <span className="material-symbols-rounded" style={{ fontSize: 17 }}>
                 sync
               </span>
-              Sync Now
+              {t('set.header.syncNow')}
             </button>
             <button
               type="button"
@@ -818,7 +825,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <span className="material-symbols-rounded" style={{ fontSize: 17 }}>
                 cloud_download
               </span>
-              Full Pull
+              {t('set.header.fullPull')}
             </button>
             <button
               type="button"
@@ -829,7 +836,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <span className="material-symbols-rounded" style={{ fontSize: 17 }}>
                 logout
               </span>
-              Sign Out
+              {t('set.header.signOut')}
             </button>
           </div>
         </div>
@@ -838,7 +845,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       {/* Sub-tab Navigation Bar */}
       <div className="subtab-bar-wrap">
         <div className="subtab-scroll">
-          <div className="segmented-group" role="tablist" aria-label="Settings sections">
+          <div className="segmented-group" role="tablist" aria-label={t('set.tabs.ariaLabel')}>
             {SETTINGS_TABS.map((tab) => (
               <button
                 key={tab.id}
@@ -851,14 +858,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 <span className="material-symbols-rounded" style={{ fontSize: 16 }}>
                   {tab.icon}
                 </span>
-                {tab.label}
+                {t(tab.labelKey)}
               </button>
             ))}
           </div>
         </div>
       </div>
 
-      {/* TAB 1: GENERAL (Theme, Palettes, Daily Reminders) */}
+      {/* TAB 1: GENERAL (Language, Theme, Palettes, Daily Reminders) */}
       {activeSubTab === 'general' && (
         <>
           <div className="m3-card">
@@ -866,22 +873,69 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <div>
                 <h3 className="m3-section-title">
                   <span className="material-symbols-rounded" style={{ color: 'var(--md-sys-color-primary)', fontSize: 20 }}>
-                    palette
+                    language
                   </span>
-                  Theme &amp; Mood Palettes
+                  {t('settings.language')}
                 </h3>
                 <p className="m3-section-subtitle">
-                  Synced across web and mobile clients, including true-black AMOLED mode.
+                  {t('settings.languageDescription')}
                 </p>
               </div>
 
               <div className="segmented-group">
                 {(
                   [
-                    { id: 'system', label: 'System', amoled: false },
-                    { id: 'light', label: 'Light', amoled: false },
-                    { id: 'dark', label: 'Dark M3', amoled: false },
-                    { id: 'amoled', label: 'AMOLED', amoled: true },
+                    { id: 'system', label: t('settings.languageSystem') },
+                    { id: 'en', label: t('settings.languageEn') },
+                    { id: 'fr', label: t('settings.languageFr') },
+                  ] as const
+                ).map((opt) => {
+                  const stored = localStorage.getItem('pawsitive_locale');
+                  const isActive = opt.id === 'system' ? !stored : stored === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      className={`segmented-btn ${isActive ? 'active' : ''}`}
+                      onClick={() => {
+                        if (opt.id === 'system') {
+                          localStorage.removeItem('pawsitive_locale');
+                          const browserLang = navigator.language?.split('-')[0];
+                          void i18n.changeLanguage(browserLang === 'fr' ? 'fr' : 'en');
+                        } else {
+                          void i18n.changeLanguage(opt.id);
+                        }
+                      }}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+
+          <div className="m3-card">
+            <div className="m3-section-header">
+              <div>
+                <h3 className="m3-section-title">
+                  <span className="material-symbols-rounded" style={{ color: 'var(--md-sys-color-primary)', fontSize: 20 }}>
+                    palette
+                  </span>
+                  {t('set.theme.title')}
+                </h3>
+                <p className="m3-section-subtitle">
+                  {t('set.theme.subtitle')}
+                </p>
+              </div>
+
+              <div className="segmented-group">
+                {(
+                  [
+                    { id: 'system', label: t('set.theme.system'), amoled: false },
+                    { id: 'light', label: t('set.theme.light'), amoled: false },
+                    { id: 'dark', label: t('set.theme.dark'), amoled: false },
+                    { id: 'amoled', label: t('set.theme.amoled'), amoled: true },
                   ] as const
                 ).map((opt) => {
                   const active =
@@ -966,7 +1020,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                             void onDeleteCustomPalette(p.id);
                           }}
                           style={{ width: 24, height: 24, color: 'var(--md-sys-color-error)' }}
-                          title="Delete palette"
+                          title={t('set.theme.deletePalette')}
                         >
                           <span className="material-symbols-rounded" style={{ fontSize: 15 }}>
                             delete
@@ -1003,7 +1057,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   <span className="material-symbols-rounded" style={{ fontSize: 17 }}>
                     add
                   </span>
-                  New Custom Palette
+                  {t('set.theme.newCustomPalette')}
                 </button>
               ) : (
                 <div
@@ -1014,7 +1068,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     type="text"
                     value={newPalName}
                     onChange={(e) => setNewPalName(e.target.value)}
-                    placeholder="Palette name..."
+                    placeholder={t('set.theme.paletteNamePlaceholder')}
                     className="m3-input"
                     style={{ width: 220, flex: '1 1 180px' }}
                   />
@@ -1037,7 +1091,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                           cursor: 'pointer',
                           background: 'transparent',
                         }}
-                        title={`Score ${i + 1} color`}
+                        title={t('set.theme.scoreColorTitle', { score: i + 1 })}
                       />
                     ))}
                   </div>
@@ -1048,14 +1102,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       onClick={() => void handleAddPalette()}
                       disabled={!newPalName.trim()}
                     >
-                      Save Palette
+                      {t('set.theme.savePalette')}
                     </button>
                     <button
                       type="button"
                       className="m3-btn-outlined"
                       onClick={() => setShowPaletteCreator(false)}
                     >
-                      Cancel
+                      {t('set.theme.cancel')}
                     </button>
                   </div>
                 </div>
@@ -1071,10 +1125,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   <span className="material-symbols-rounded" style={{ color: 'var(--md-sys-color-primary)', fontSize: 20 }}>
                     notifications
                   </span>
-                  Daily Reminders &amp; Notifications
+                  {t('set.reminders.title')}
                 </h3>
                 <p className="m3-section-subtitle">
-                  Schedule browser check-in reminders to log your daily mood and habits.
+                  {t('set.reminders.subtitle')}
                 </p>
               </div>
 
@@ -1088,33 +1142,33 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       <span className="material-symbols-rounded" style={{ fontSize: 15 }}>
                         notifications_active
                       </span>
-                      Active
+                      {t('set.reminders.active')}
                     </span>
                     <button
                       type="button"
                       className="m3-btn-outlined"
                       onClick={handleTestNotification}
                     >
-                      Test
+                      {t('set.reminders.test')}
                     </button>
                   </>
                 ) : notifPermission === 'denied' ? (
                   <span
                     className="m3-status-pill"
                     style={{ background: 'rgba(239, 83, 80, 0.15)', color: 'var(--md-sys-color-error)', cursor: 'help' }}
-                    title="Notifications are blocked in browser site settings."
+                    title={t('set.reminders.blockedTitle')}
                   >
                     <span className="material-symbols-rounded" style={{ fontSize: 15 }}>
                       notifications_off
                     </span>
-                    Blocked
+                    {t('set.reminders.blocked')}
                   </span>
                 ) : notifPermission === 'unsupported' ? (
                   <span
                     className="m3-status-pill"
                     style={{ background: 'var(--md-sys-color-surface-container)', color: 'var(--md-sys-color-outline)' }}
                   >
-                    Not Supported
+                    {t('set.reminders.notSupported')}
                   </span>
                 ) : (
                   <button
@@ -1125,7 +1179,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     <span className="material-symbols-rounded" style={{ fontSize: 17 }}>
                       notifications
                     </span>
-                    Enable Notifications
+                    {t('set.reminders.enableNotifications')}
                   </button>
                 )}
               </div>
@@ -1137,7 +1191,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   className="m3-surface-inset"
                   style={{ fontSize: 13, color: 'var(--md-sys-color-outline)', textAlign: 'center' }}
                 >
-                  No reminders scheduled yet.
+                  {t('set.reminders.empty')}
                 </div>
               ) : (
                 activeReminders.map((rem) => {
@@ -1166,7 +1220,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                         <div style={{ display: 'flex', alignItems: 'center', gap: 12, flex: 1, minWidth: 200 }}>
                           <input
                             type="time"
-                            aria-label={`Reminder time for ${rem.body || rem.title}`}
+                            aria-label={t('set.reminders.timeAria', { name: rem.body || rem.title })}
                             value={rem.time}
                             onChange={(e) =>
                               void onSaveReminder({
@@ -1185,7 +1239,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                                 type="text"
                                 value={editingReminderText}
                                 onChange={(e) => setEditingReminderText(e.target.value)}
-                                aria-label="Edit reminder message"
+                                aria-label={t('set.reminders.editMessageAria')}
                                 className="m3-input"
                                 style={{ flex: 1, padding: '5px 10px', fontSize: 13 }}
                               />
@@ -1203,7 +1257,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                                   setEditingReminderId(null);
                                 }}
                               >
-                                Save
+                                {t('set.reminders.save')}
                               </button>
                               <button
                                 type="button"
@@ -1211,14 +1265,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                                 style={{ padding: '5px 10px', fontSize: 12 }}
                                 onClick={() => setEditingReminderId(null)}
                               >
-                                Cancel
+                                {t('set.reminders.cancel')}
                               </button>
                             </div>
                           ) : (
                             <div>
                               <div style={{ fontSize: 14, fontWeight: 600 }}>{rem.body || rem.title}</div>
                               <div style={{ fontSize: 11.5, color: 'var(--md-sys-color-outline)' }}>
-                                {remDays.length === 7 ? 'Every day' : `${remDays.length} days/wk`} at {rem.time}
+                                {remDays.length === 7
+                                  ? t('set.reminders.everyDayAt', { time: rem.time })
+                                  : t('set.reminders.daysPerWeek', { count: remDays.length, time: rem.time })}
                               </div>
                             </div>
                           )}
@@ -1233,8 +1289,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                                 setEditingReminderId(rem.id);
                                 setEditingReminderText(rem.body || rem.title || '');
                               }}
-                              title="Edit reminder message"
-                              aria-label="Edit reminder message"
+                              title={t('set.reminders.editMessageTitle')}
+                              aria-label={t('set.reminders.editMessageAria')}
                             >
                               <span className="material-symbols-rounded" style={{ fontSize: 18 }}>
                                 edit
@@ -1254,15 +1310,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                               })
                             }
                           >
-                            {rem.is_enabled ? 'Enabled' : 'Disabled'}
+                            {rem.is_enabled ? t('set.reminders.enabled') : t('set.reminders.disabled')}
                           </button>
                           <button
                             type="button"
                             className="m3-icon-btn"
                             onClick={() => void onDeleteReminder(rem.id)}
                             style={{ color: 'var(--md-sys-color-error)' }}
-                            title="Delete reminder"
-                            aria-label="Delete reminder"
+                            title={t('set.reminders.deleteTitle')}
+                            aria-label={t('set.reminders.deleteAria')}
                           >
                             <span className="material-symbols-rounded" style={{ fontSize: 18 }}>
                               delete
@@ -1281,14 +1337,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                           gap: 8,
                         }}
                       >
-                        <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }} role="group" aria-label="Reminder days of week">
+                        <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }} role="group" aria-label={t('set.reminders.daysOfWeekAria')}>
                           {WEEKDAY_CHIPS.map((d) => {
                             const active = remDays.includes(d.isoDay);
                             return (
                               <button
                                 key={d.isoDay}
                                 type="button"
-                                aria-label={d.full}
+                                aria-label={t(d.fullKey)}
                                 aria-pressed={active}
                                 className={`tag-chip ${active ? 'selected' : ''}`}
                                 style={{ padding: '2px 8px', fontSize: 11, minWidth: 28, justifyContent: 'center' }}
@@ -1305,7 +1361,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                                   });
                                 }}
                               >
-                                {d.label}
+                                {t(d.labelKey)}
                               </button>
                             );
                           })}
@@ -1315,7 +1371,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                           aria-pressed={Boolean(rem.skip_if_logged)}
                           className={`tag-chip ${rem.skip_if_logged ? 'selected' : ''}`}
                           style={{ padding: '2px 9px', fontSize: 11 }}
-                          title="Automatically skip this reminder if today already has a mood entry"
+                          title={t('set.reminders.skipTooltip')}
                           onClick={() =>
                             void onSaveReminder({
                               ...rem,
@@ -1328,7 +1384,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                           <span className="material-symbols-rounded" style={{ fontSize: 13 }}>
                             {rem.skip_if_logged ? 'check_circle' : 'event_busy'}
                           </span>
-                          Skip if logged
+                          {t('set.reminders.skipIfLogged')}
                         </button>
                       </div>
                     </div>
@@ -1345,7 +1401,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
                   <input
                     type="time"
-                    aria-label="New reminder time"
+                    aria-label={t('set.reminders.newTimeAria')}
                     value={newReminderTime}
                     onChange={(e) => setNewReminderTime(e.target.value)}
                     className="m3-input"
@@ -1353,23 +1409,23 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   />
                   <input
                     type="text"
-                    aria-label="New reminder message"
+                    aria-label={t('set.reminders.newMessageAria')}
                     value={newReminderMessage}
                     onChange={(e) => setNewReminderMessage(e.target.value)}
-                    placeholder="Reminder message..."
+                    placeholder={t('set.reminders.messagePlaceholder')}
                     className="m3-input"
                     style={{ flex: 1, minWidth: 200 }}
                   />
                 </div>
                 <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', alignItems: 'center' }}>
-                  <span style={{ fontSize: 11.5, color: 'var(--md-sys-color-outline)', marginRight: 4 }}>Days:</span>
+                  <span style={{ fontSize: 11.5, color: 'var(--md-sys-color-outline)', marginRight: 4 }}>{t('set.reminders.daysLabel')}</span>
                   {WEEKDAY_CHIPS.map((d) => {
                     const active = newReminderDays.includes(d.isoDay);
                     return (
                       <button
                         key={d.isoDay}
                         type="button"
-                        aria-label={d.full}
+                        aria-label={t(d.fullKey)}
                         aria-pressed={active}
                         className={`tag-chip ${active ? 'selected' : ''}`}
                         style={{ padding: '2px 8px', fontSize: 11, minWidth: 28, justifyContent: 'center' }}
@@ -1382,7 +1438,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                           })
                         }
                       >
-                        {d.label}
+                        {t(d.labelKey)}
                       </button>
                     );
                   })}
@@ -1402,7 +1458,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     checked={newReminderSkipIfLogged}
                     onChange={(e) => setNewReminderSkipIfLogged(e.target.checked)}
                   />
-                  Skip reminder if today is already logged
+                  {t('set.reminders.skipCheckboxLabel')}
                 </label>
                 <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
                   <button
@@ -1410,14 +1466,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     className="m3-btn-outlined"
                     onClick={() => setIsAddingReminder(false)}
                   >
-                    Cancel
+                    {t('set.reminders.cancel')}
                   </button>
                   <button
                     type="button"
                     className="m3-btn-filled"
                     onClick={() => void handleCreateReminder()}
                   >
-                    Save Reminder
+                    {t('set.reminders.saveReminder')}
                   </button>
                 </div>
               </div>
@@ -1431,7 +1487,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   <span className="material-symbols-rounded" style={{ fontSize: 17 }}>
                     add_alarm
                   </span>
-                  Add Reminder
+                  {t('set.reminders.addReminder')}
                 </button>
               </div>
             )}
@@ -1448,10 +1504,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 <span className="material-symbols-rounded" style={{ color: 'var(--md-sys-color-primary)', fontSize: 20 }}>
                   sell
                 </span>
-                Tracking Categories &amp; Habits
+                {t('set.tracking.title')}
               </h3>
               <p className="m3-section-subtitle">
-                Manage tag groups, counter habits, and duration trackers synced to your journal.
+                {t('set.tracking.subtitle')}
               </p>
             </div>
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
@@ -1460,12 +1516,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 className="m3-btn-outlined"
                 onClick={() => void handleRunDeduplication()}
                 disabled={isDeduplicating}
-                title="Scan and merge duplicate categories, tags, and entries"
+                title={t('set.tracking.autoDeduplicateTitle')}
               >
                 <span className="material-symbols-rounded" style={{ fontSize: 17 }}>
                   auto_fix_high
                 </span>
-                {isDeduplicating ? 'Deduplicating...' : 'Auto-Deduplicate'}
+                {isDeduplicating ? t('set.tracking.autoDeduplicating') : t('set.tracking.autoDeduplicate')}
               </button>
               <button
                 type="button"
@@ -1475,7 +1531,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 <span className="material-symbols-rounded" style={{ fontSize: 17 }}>
                   {showCategoryCreator ? 'close' : 'add'}
                 </span>
-                {showCategoryCreator ? 'Close' : 'Add Category'}
+                {showCategoryCreator ? t('set.tracking.close') : t('set.tracking.addCategory')}
               </button>
             </div>
           </div>
@@ -1511,7 +1567,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     void handleAddCategory();
                   }
                 }}
-                placeholder="New category or habit name..."
+                placeholder={t('set.tracking.newCategoryPlaceholder')}
                 className="m3-input"
                 style={{ flex: '1 1 200px' }}
               />
@@ -1523,16 +1579,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 className="m3-select"
                 style={{ width: 200 }}
               >
-                <option value="tag">Tag Group</option>
-                <option value="counter">Counter Habit (+ / -)</option>
-                <option value="duration">Duration Habit (H &amp; M)</option>
+                <option value="tag">{t('set.tracking.typeTagGroup')}</option>
+                <option value="counter">{t('set.tracking.typeCounter')}</option>
+                <option value="duration">{t('set.tracking.typeDuration')}</option>
               </select>
               {newCatType === 'counter' && (
                 <input
                   type="text"
                   value={newCatUnit}
                   onChange={(e) => setNewCatUnit(e.target.value)}
-                  placeholder="Unit (e.g. glasses, km)"
+                  placeholder={t('set.tracking.unitPlaceholder')}
                   className="m3-input"
                   style={{ width: 160 }}
                 />
@@ -1546,22 +1602,22 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     value={newCatGoalValue}
                     onChange={(e) => setNewCatGoalValue(e.target.value)}
                     placeholder={
-                      newCatType === 'duration' ? 'Goal (mins)' : 'Goal target (opt.)'
+                      newCatType === 'duration' ? t('set.tracking.goalMinsPlaceholder') : t('set.tracking.goalTargetPlaceholder')
                     }
-                    aria-label="Habit goal target"
+                    aria-label={t('set.tracking.goalTargetAria')}
                     className="m3-input"
                     style={{ width: 140 }}
                   />
                   <select
                     value={newCatGoalPeriod}
                     onChange={(e) => setNewCatGoalPeriod(e.target.value as GoalPeriod | '')}
-                    aria-label="Habit goal period"
+                    aria-label={t('set.tracking.goalPeriodAria')}
                     className="m3-select"
                     style={{ width: 130 }}
                   >
-                    <option value="">No Goal</option>
-                    <option value="daily">Per Day</option>
-                    <option value="weekly">Per Week</option>
+                    <option value="">{t('set.tracking.noGoal')}</option>
+                    <option value="daily">{t('set.tracking.perDay')}</option>
+                    <option value="weekly">{t('set.tracking.perWeek')}</option>
                   </select>
                 </>
               )}
@@ -1571,7 +1627,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 onClick={() => void handleAddCategory()}
                 disabled={!newCatName.trim()}
               >
-                Create
+                {t('set.tracking.create')}
               </button>
             </div>
           )}
@@ -1582,7 +1638,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 className="m3-surface-inset"
                 style={{ fontSize: 13, color: 'var(--md-sys-color-outline)', textAlign: 'center' }}
               >
-                No categories configured yet. Click &quot;Add Category&quot; to create one.
+                {t('set.tracking.empty')}
               </div>
             ) : (
               categories.map((cat, idx) => {
@@ -1640,7 +1696,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                         </span>
                         <div>
                           <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                            <span style={{ fontWeight: 700, fontSize: 14.5 }}>{cat.name}</span>
+                            <span style={{ fontWeight: 700, fontSize: 14.5 }}>{getLocalizedCategoryName(cat.name, t)}</span>
                             <span
                               style={{
                                 padding: '2px 7px',
@@ -1652,10 +1708,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                               }}
                             >
                               {cat.type === 'counter'
-                                ? 'Counter'
+                                ? t('set.tracking.counterBadge')
                                 : cat.type === 'duration'
-                                  ? 'Duration'
-                                  : `${distinctCatTags.length} tags`}
+                                  ? t('set.tracking.durationBadge')
+                                  : t('set.tracking.tagCount', { count: distinctCatTags.length })}
                             </span>
                             {cat.type === 'counter' && cat.unit && (
                               <span
@@ -1668,7 +1724,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                                   fontWeight: 700,
                                 }}
                               >
-                                Unit: {cat.unit}
+                                {t('set.tracking.unitBadge', { unit: cat.unit })}
                               </span>
                             )}
                             {(cat.type === 'counter' || cat.type === 'duration') &&
@@ -1684,13 +1740,19 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                                     fontWeight: 700,
                                   }}
                                 >
-                                  Goal: {cat.goal_value}
-                                  {cat.type === 'duration'
-                                    ? 'm'
-                                    : cat.unit
-                                      ? ` ${cat.unit}`
-                                      : ''}{' '}
-                                  / {cat.goal_period === 'weekly' ? 'week' : 'day'}
+                                  {t('set.tracking.goalBadge', {
+                                    value: cat.goal_value,
+                                    unit:
+                                      cat.type === 'duration'
+                                        ? 'm'
+                                        : cat.unit
+                                          ? ` ${cat.unit}`
+                                          : '',
+                                    period:
+                                      cat.goal_period === 'weekly'
+                                        ? t('set.tracking.periodWeek')
+                                        : t('set.tracking.periodDay'),
+                                  })}
                                 </span>
                               )}
                           </div>
@@ -1703,7 +1765,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                           className="m3-icon-btn"
                           disabled={idx === 0}
                           onClick={() => void handleMoveCategory(idx, 'up')}
-                          title="Move Up"
+                          title={t('set.tracking.moveUp')}
                         >
                           <span className="material-symbols-rounded" style={{ fontSize: 18 }}>
                             arrow_upward
@@ -1714,7 +1776,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                           className="m3-icon-btn"
                           disabled={idx === categories.length - 1}
                           onClick={() => void handleMoveCategory(idx, 'down')}
-                          title="Move Down"
+                          title={t('set.tracking.moveDown')}
                         >
                           <span className="material-symbols-rounded" style={{ fontSize: 18 }}>
                             arrow_downward
@@ -1726,7 +1788,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                           onClick={() =>
                             isEditing ? setEditingCatId(null) : handleStartEditCat(cat)
                           }
-                          title="Edit Category"
+                          title={t('set.tracking.editCategory')}
                         >
                           <span className="material-symbols-rounded" style={{ fontSize: 18 }}>
                             {isEditing ? 'close' : 'edit'}
@@ -1737,7 +1799,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                             type="button"
                             className="m3-icon-btn-tonal"
                             onClick={() => setAddingTagCatId(isAddingTag ? null : cat.id)}
-                            title="Add Tag"
+                            title={t('set.tracking.addTag')}
                           >
                             <span className="material-symbols-rounded" style={{ fontSize: 18 }}>
                               {isAddingTag ? 'close' : 'add'}
@@ -1750,7 +1812,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                             className="m3-icon-btn"
                             onClick={() => void onDeleteCategory(cat.id)}
                             style={{ color: 'var(--md-sys-color-error)' }}
-                            title="Delete Category"
+                            title={t('set.tracking.deleteCategory')}
                           >
                             <span className="material-symbols-rounded" style={{ fontSize: 18 }}>
                               delete
@@ -1776,7 +1838,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                           type="text"
                           value={editingName}
                           onChange={(e) => setEditingName(e.target.value)}
-                          placeholder="Category name"
+                          placeholder={t('set.tracking.categoryNamePlaceholder')}
                           className="m3-input"
                           style={{ flex: 1, minWidth: 150 }}
                         />
@@ -1785,7 +1847,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                             type="text"
                             value={editingUnit}
                             onChange={(e) => setEditingUnit(e.target.value)}
-                            placeholder="Unit (e.g. glasses, km)"
+                            placeholder={t('set.tracking.unitPlaceholder')}
                             className="m3-input"
                             style={{ width: 170 }}
                           />
@@ -1799,9 +1861,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                               value={editingGoalValue}
                               onChange={(e) => setEditingGoalValue(e.target.value)}
                               placeholder={
-                                cat.type === 'duration' ? 'Goal (mins)' : 'Goal target'
+                                cat.type === 'duration' ? t('set.tracking.goalMinsPlaceholder') : t('set.tracking.editGoalTargetPlaceholder')
                               }
-                              aria-label="Edit habit goal target"
+                              aria-label={t('set.tracking.editGoalTargetAria')}
                               className="m3-input"
                               style={{ width: 130 }}
                             />
@@ -1810,13 +1872,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                               onChange={(e) =>
                                 setEditingGoalPeriod(e.target.value as GoalPeriod | '')
                               }
-                              aria-label="Edit habit goal period"
+                              aria-label={t('set.tracking.editGoalPeriodAria')}
                               className="m3-select"
                               style={{ width: 120 }}
                             >
-                              <option value="">No Goal</option>
-                              <option value="daily">Per Day</option>
-                              <option value="weekly">Per Week</option>
+                              <option value="">{t('set.tracking.noGoal')}</option>
+                              <option value="daily">{t('set.tracking.perDay')}</option>
+                              <option value="weekly">{t('set.tracking.perWeek')}</option>
                             </select>
                           </>
                         )}
@@ -1826,7 +1888,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                           onClick={() => void handleSaveCatEdit(cat)}
                           style={{ padding: '7px 14px', fontSize: 12.5 }}
                         >
-                          Save
+                          {t('set.tracking.save')}
                         </button>
                         <button
                           type="button"
@@ -1834,7 +1896,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                           onClick={() => setEditingCatId(null)}
                           style={{ padding: '7px 12px', fontSize: 12.5 }}
                         >
-                          Cancel
+                          {t('set.tracking.cancel')}
                         </button>
                       </div>
                     )}
@@ -1860,7 +1922,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                               void handleAddTagToCategory(cat);
                             }
                           }}
-                          placeholder={`Add tag to ${cat.name}...`}
+                          placeholder={t('set.tracking.addTagPlaceholder', { category: getLocalizedCategoryName(cat.name, t) })}
                           className="m3-input"
                           style={{ flex: 1 }}
                         />
@@ -1870,7 +1932,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                           onClick={() => void handleAddTagToCategory(cat)}
                           style={{ padding: '7px 14px', fontSize: 12.5 }}
                         >
-                          Add
+                          {t('set.tracking.add')}
                         </button>
                       </div>
                     )}
@@ -1879,16 +1941,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       <div>
                         {distinctCatTags.length > 0 ? (
                           <div className="chip-group" style={{ gap: 6 }}>
-                            {visibleTags.map((t) => (
+                            {visibleTags.map((tagItem) => (
                               <span
-                                key={t.id}
+                                key={tagItem.id}
                                 className="tag-chip"
                                 style={{ padding: '4px 10px', fontSize: 12 }}
                               >
-                                {t.name}
+                                {tagItem.name}
                                 <button
                                   type="button"
-                                  onClick={() => void onDeleteTag(t.id)}
+                                  onClick={() => void onDeleteTag(tagItem.id)}
                                   style={{
                                     background: 'none',
                                     border: 'none',
@@ -1897,7 +1959,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                                     padding: 0,
                                     display: 'inline-flex',
                                   }}
-                                  title="Delete Tag"
+                                  title={t('set.tracking.deleteTag')}
                                 >
                                   <span className="material-symbols-rounded" style={{ fontSize: 14 }}>
                                     close
@@ -1918,14 +1980,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                                 }
                               >
                                 {isExpanded
-                                  ? 'Show less'
-                                  : `+${distinctCatTags.length - TAG_PREVIEW_LIMIT} more`}
+                                  ? t('set.tracking.showLess')
+                                  : t('set.tracking.showMore', { count: distinctCatTags.length - TAG_PREVIEW_LIMIT })}
                               </button>
                             )}
                           </div>
                         ) : (
                           <span style={{ fontSize: 12, color: 'var(--md-sys-color-outline)' }}>
-                            No tags yet. Click + to add one.
+                            {t('set.tracking.noTagsYet')}
                           </span>
                         )}
                       </div>
@@ -1952,10 +2014,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   <span className="material-symbols-rounded" style={{ color: 'var(--md-sys-color-primary)', fontSize: 20 }}>
                     enhanced_encryption
                   </span>
-                  End-to-End Encryption
+                  {t('set.e2ee.title')}
                 </h3>
                 <p className="m3-section-subtitle">
-                  Encrypt synced journal entries and reminders client-side with AES-256-GCM. Heart-rate telemetry stays unencrypted for wearable streams.
+                  {t('set.e2ee.subtitle')}
                 </p>
               </div>
               <span
@@ -1978,7 +2040,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 <span className="material-symbols-rounded" style={{ fontSize: 15 }}>
                   {vaultStatus === 'unlocked' ? 'verified_user' : vaultStatus === 'locked' ? 'lock' : 'lock_open'}
                 </span>
-                {vaultStatus === 'unlocked' ? 'Encrypted & Unlocked' : vaultStatus === 'locked' ? 'Locked' : 'Off'}
+                {vaultStatus === 'unlocked'
+                  ? t('set.e2ee.unlocked')
+                  : vaultStatus === 'locked'
+                    ? t('set.e2ee.locked')
+                    : t('set.e2ee.off')}
               </span>
             </div>
 
@@ -1999,20 +2065,20 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
                 <div className="two-col-grid">
                   <div>
-                    <label className="m3-field-label">Vault Passphrase</label>
+                    <label className="m3-field-label">{t('set.e2ee.passphraseLabel')}</label>
                     <input
                       type="password"
-                      placeholder="Minimum 8 characters"
+                      placeholder={t('set.e2ee.passphrasePlaceholder')}
                       value={vaultPass}
                       onChange={(e) => setVaultPass(e.target.value)}
                       className="m3-input"
                     />
                   </div>
                   <div>
-                    <label className="m3-field-label">Confirm Passphrase</label>
+                    <label className="m3-field-label">{t('set.e2ee.confirmLabel')}</label>
                     <input
                       type="password"
-                      placeholder="Re-enter passphrase"
+                      placeholder={t('set.e2ee.confirmPlaceholder')}
                       value={vaultConfirm}
                       onChange={(e) => setVaultConfirm(e.target.value)}
                       className="m3-input"
@@ -2021,7 +2087,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 </div>
                 <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
                   <p style={{ fontSize: 12, color: 'var(--md-sys-color-outline)', margin: 0, maxWidth: 620 }}>
-                    A recovery kit downloads immediately after enabling — store it outside this browser.
+                    {t('set.e2ee.recoveryHint')}
                   </p>
                   <button
                     type="button"
@@ -2032,7 +2098,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     <span className="material-symbols-rounded" style={{ fontSize: 17 }}>
                       lock
                     </span>
-                    {vaultBusy ? 'Encrypting...' : 'Enable Encryption'}
+                    {vaultBusy ? t('set.e2ee.encrypting') : t('set.e2ee.enableEncryption')}
                   </button>
                 </div>
               </div>
@@ -2042,8 +2108,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center' }}>
                 <input
                   type="password"
-                  placeholder="Enter vault passphrase"
-                  aria-label="Vault passphrase"
+                  placeholder={t('set.e2ee.unlockPassphrasePlaceholder')}
+                  aria-label={t('set.e2ee.unlockPassphraseAria')}
                   value={vaultPass}
                   onChange={(e) => setVaultPass(e.target.value)}
                   className="m3-input"
@@ -2058,13 +2124,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   <span className="material-symbols-rounded" style={{ fontSize: 17 }}>
                     lock_open
                   </span>
-                  Unlock Vault
+                  {t('set.e2ee.unlockVault')}
                 </button>
                 <label className="m3-btn-tonal" style={{ cursor: 'pointer', display: 'inline-flex' }}>
                   <span className="material-symbols-rounded" style={{ fontSize: 17 }}>
                     upload_file
                   </span>
-                  Unlock with Recovery Kit
+                  {t('set.e2ee.unlockWithRecoveryKit')}
                   <input
                     type="file"
                     accept="application/json,.json"
@@ -2077,9 +2143,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   className="m3-btn-outlined"
                   onClick={() => void handleDisableVault()}
                   disabled
-                  title="Disabling requires unlocking first"
+                  title={t('set.e2ee.disableRequiresUnlock')}
                 >
-                  Disable Encryption
+                  {t('set.e2ee.disableEncryption')}
                 </button>
               </div>
             )}
@@ -2088,7 +2154,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
                 <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
                   <p style={{ fontSize: 12.5, color: 'var(--md-sys-color-on-surface-variant)', margin: 0 }}>
-                    This browser auto-unlocks via its local device key.
+                    {t('set.e2ee.autoUnlockNote')}
                   </p>
                   <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                     <button
@@ -2096,25 +2162,25 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       className="m3-btn-outlined"
                       onClick={() => {
                         E2eeService.lock();
-                        setVaultNotice('Vault locked on this browser.');
+                        setVaultNotice(t('set.e2ee.vaultLockedNotice'));
                       }}
                       disabled={vaultBusy}
                     >
                       <span className="material-symbols-rounded" style={{ fontSize: 17 }}>
                         lock
                       </span>
-                      Lock Vault
+                      {t('set.e2ee.lockVault')}
                     </button>
                     <button
                       type="button"
                       className="m3-btn-tonal"
-                      onClick={() => void downloadRecoveryKit('Recovery kit re-issued.')}
+                      onClick={() => void downloadRecoveryKit(t('set.e2ee.recoveryKitReissued'))}
                       disabled={vaultBusy}
                     >
                       <span className="material-symbols-rounded" style={{ fontSize: 17 }}>
                         download
                       </span>
-                      Download Recovery Kit
+                      {t('set.e2ee.downloadRecoveryKit')}
                     </button>
                     <button
                       type="button"
@@ -2126,7 +2192,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       <span className="material-symbols-rounded" style={{ fontSize: 17 }}>
                         lock_open
                       </span>
-                      Disable
+                      {t('set.e2ee.disable')}
                     </button>
                   </div>
                 </div>
@@ -2144,23 +2210,23 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   }}
                 >
                   <div>
-                    <div style={{ fontSize: 13, fontWeight: 600 }}>Inactivity Auto-Lock Timer</div>
+                    <div style={{ fontSize: 13, fontWeight: 600 }}>{t('set.e2ee.autoLockTitle')}</div>
                     <div style={{ fontSize: 11.5, color: 'var(--md-sys-color-outline)' }}>
-                      Automatically lock the E2EE vault after idle time.
+                      {t('set.e2ee.autoLockSubtitle')}
                     </div>
                   </div>
                   <select
-                    aria-label="Inactivity auto-lock timer"
+                    aria-label={t('set.e2ee.autoLockAria')}
                     value={String(autoLockMinutes)}
                     onChange={(e) => void handleUpdateAutoLock(parseInt(e.target.value, 10) || 0)}
                     className="m3-select"
                     style={{ width: 150 }}
                   >
-                    <option value="0">Never</option>
-                    <option value="5">5 minutes</option>
-                    <option value="15">15 minutes</option>
-                    <option value="30">30 minutes</option>
-                    <option value="60">60 minutes</option>
+                    <option value="0">{t('set.e2ee.autoLockNever')}</option>
+                    <option value="5">{t('set.e2ee.autoLockMinutes', { count: 5 })}</option>
+                    <option value="15">{t('set.e2ee.autoLockMinutes', { count: 15 })}</option>
+                    <option value="30">{t('set.e2ee.autoLockMinutes', { count: 30 })}</option>
+                    <option value="60">{t('set.e2ee.autoLockMinutes', { count: 60 })}</option>
                   </select>
                 </div>
               </div>
@@ -2175,14 +2241,18 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   <span className="material-symbols-rounded" style={{ color: 'var(--md-sys-color-primary)', fontSize: 20 }}>
                     key
                   </span>
-                  Personal Access Tokens
+                  {t('set.tokens.title')}
                 </h3>
                 <p className="m3-section-subtitle">
-                  Mint scoped <code>paw_pat_...</code> keys for mobile sync, wearable streams, or automated backups.
+                  <Trans
+                    i18nKey="set.tokens.subtitle"
+                    values={{ prefix: 'paw_pat_...' }}
+                    components={{ code: <code /> }}
+                  />
                 </p>
               </div>
               <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--md-sys-color-on-surface-variant)' }}>
-                {tokens.length} active
+                {t('set.tokens.activeCount', { count: tokens.length })}
               </span>
             </div>
 
@@ -2190,7 +2260,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <div className="m3-surface-inset" style={{ marginBottom: 14, display: 'flex', flexDirection: 'column', gap: 12 }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                 <span style={{ fontSize: 12, fontWeight: 700, color: 'var(--md-sys-color-on-surface)' }}>
-                  Scopes ({selectedScopes.includes('*') ? 'Full access' : `${selectedScopes.length} selected`})
+                  {t('set.tokens.scopesLabel', {
+                    summary: selectedScopes.includes('*')
+                      ? t('set.tokens.fullAccess')
+                      : t('set.tokens.selectedCount', { count: selectedScopes.length }),
+                  })}
                 </span>
               </div>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
@@ -2241,7 +2315,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 style={{ flexDirection: 'column', alignItems: 'stretch', marginBottom: 14, gap: 8 }}
               >
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-                  <strong>Copy your new token now (shown once)</strong>
+                  <strong>{t('set.tokens.copyTokenBanner')}</strong>
                   <button
                     type="button"
                     className="m3-btn-tonal"
@@ -2251,7 +2325,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     <span className="material-symbols-rounded" style={{ fontSize: 15 }}>
                       {copiedToken ? 'check' : 'content_copy'}
                     </span>
-                    {copiedToken ? 'Copied' : 'Copy'}
+                    {copiedToken ? t('set.tokens.copied') : t('set.tokens.copy')}
                   </button>
                 </div>
                 <div
@@ -2281,7 +2355,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 type="text"
                 value={tokenName}
                 onChange={(e) => setTokenName(e.target.value)}
-                placeholder="Token label (e.g. Phone, Watch, NAS Backup)"
+                placeholder={t('set.tokens.labelPlaceholder')}
                 className="m3-input"
                 style={{ flex: '1 1 220px' }}
               />
@@ -2290,14 +2364,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 onChange={(e) => setTokenExpiryPreset(e.target.value)}
                 className="m3-select"
                 style={{ width: 150 }}
-                aria-label="Token expiry"
+                aria-label={t('set.tokens.expiryAria')}
               >
-                <option value="7">7 days</option>
-                <option value="30">30 days</option>
-                <option value="90">90 days</option>
-                <option value="365">1 year</option>
-                <option value="custom">Custom...</option>
-                <option value="none">No expiry</option>
+                <option value="7">{t('set.tokens.days7')}</option>
+                <option value="30">{t('set.tokens.days30')}</option>
+                <option value="90">{t('set.tokens.days90')}</option>
+                <option value="365">{t('set.tokens.year1')}</option>
+                <option value="custom">{t('set.tokens.custom')}</option>
+                <option value="none">{t('set.tokens.noExpiry')}</option>
               </select>
               {tokenExpiryPreset === 'custom' && (
                 <input
@@ -2321,7 +2395,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 <span className="material-symbols-rounded" style={{ fontSize: 17 }}>
                   key
                 </span>
-                Generate
+                {t('set.tokens.generate')}
               </button>
             </div>
 
@@ -2335,7 +2409,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     ? Math.ceil(((tok.expires_at as number) - now) / (86400 * 1000))
                     : null;
                   const expiryDateStr = hasExpiry
-                    ? new Date(tok.expires_at as number).toLocaleDateString()
+                    ? new Date(tok.expires_at as number).toLocaleDateString(i18n.language)
                     : null;
 
                   return (
@@ -2373,9 +2447,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                           >
                             {hasExpiry
                               ? isExpired
-                                ? `Expired (${expiryDateStr})`
-                                : `${daysLeft}d left (${expiryDateStr})`
-                              : 'No expiry'}
+                                ? t('set.tokens.expired', { date: expiryDateStr })
+                                : t('set.tokens.daysLeft', { count: daysLeft ?? 0, date: expiryDateStr })
+                              : t('set.tokens.noExpiry')}
                           </span>
                         </div>
                         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginTop: 6 }}>
@@ -2398,7 +2472,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                                 fontWeight: 600,
                               }}
                             >
-                              {s === '*' ? 'FULL ACCESS' : s}
+                              {s === '*' ? t('set.tokens.fullAccessBadge') : s}
                             </span>
                           ))}
                         </div>
@@ -2410,7 +2484,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                           onClick={() => void handleRefreshToken(tok.id)}
                           disabled={refreshingTokenId === tok.id || deletingTokenId === tok.id}
                           style={{ color: 'var(--md-sys-color-primary)' }}
-                          title="Rotate token secret & extend expiry"
+                          title={t('set.tokens.rotateTitle')}
                         >
                           <span className="material-symbols-rounded" style={{ fontSize: 18 }}>
                             {refreshingTokenId === tok.id ? 'hourglass_top' : 'sync'}
@@ -2422,7 +2496,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                           onClick={() => void handleRevokeToken(tok.id)}
                           disabled={deletingTokenId === tok.id || refreshingTokenId === tok.id}
                           style={{ color: 'var(--md-sys-color-error)' }}
-                          title="Revoke token"
+                          title={t('set.tokens.revokeTitle')}
                         >
                           <span className="material-symbols-rounded" style={{ fontSize: 18 }}>
                             {deletingTokenId === tok.id ? 'hourglass_top' : 'delete'}
@@ -2444,10 +2518,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   <span className="material-symbols-rounded" style={{ color: 'var(--md-sys-color-primary)', fontSize: 20 }}>
                     devices
                   </span>
-                  Sessions, Connected Providers &amp; Account
+                  {t('set.account.title')}
                 </h3>
                 <p className="m3-section-subtitle">
-                  Inspect active login sessions, manage linked OAuth providers, or permanently delete your account.
+                  {t('set.account.subtitle')}
                 </p>
               </div>
               <button
@@ -2460,7 +2534,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 <span className="material-symbols-rounded" style={{ fontSize: 17 }}>
                   logout
                 </span>
-                Revoke All Sessions
+                {t('set.account.revokeAllSessions')}
               </button>
             </div>
 
@@ -2473,10 +2547,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
             {/* Active Sessions */}
             <div>
-              <div className="m3-field-label">Active Sessions ({sessions.length})</div>
+              <div className="m3-field-label">{t('set.account.activeSessions', { count: sessions.length })}</div>
               {sessions.length === 0 ? (
                 <div className="m3-surface-inset" style={{ fontSize: 12.5, color: 'var(--md-sys-color-outline)' }}>
-                  No active refresh sessions reported.
+                  {t('set.account.noSessions')}
                 </div>
               ) : (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
@@ -2495,16 +2569,18 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       }}
                     >
                       <div>
-                        <strong>{s.token_class || 'interactive'}</strong>
+                        <strong>{s.token_class || t('set.account.interactive')}</strong>
                         {s.client_id && (
                           <span style={{ marginLeft: 8, color: 'var(--md-sys-color-outline)' }}>
-                            client: {s.client_id}
+                            {t('set.account.clientLabel', { id: s.client_id })}
                           </span>
                         )}
                       </div>
                       <span style={{ color: 'var(--md-sys-color-outline)', fontSize: 11.5 }}>
-                        Created {new Date(s.created_at).toLocaleDateString()} · Expires{' '}
-                        {new Date(s.expires_at).toLocaleDateString()}
+                        {t('set.account.sessionDates', {
+                          created: new Date(s.created_at).toLocaleDateString(i18n.language),
+                          expires: new Date(s.expires_at).toLocaleDateString(i18n.language),
+                        })}
                       </span>
                     </div>
                   ))}
@@ -2514,10 +2590,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
             {/* Connected OAuth Providers */}
             <div>
-              <div className="m3-field-label">Connected Providers ({providers.length})</div>
+              <div className="m3-field-label">{t('set.account.connectedProviders', { count: providers.length })}</div>
               {providers.length === 0 ? (
                 <div className="m3-surface-inset" style={{ fontSize: 12.5, color: 'var(--md-sys-color-outline)' }}>
-                  No linked OAuth providers found.
+                  {t('set.account.noProviders')}
                 </div>
               ) : (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
@@ -2548,13 +2624,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                         disabled={accountSecurityBusy || providers.length <= 1}
                         title={
                           providers.length <= 1
-                            ? 'Cannot unlink your only sign-in provider'
-                            : `Unlink ${p.provider}`
+                            ? t('set.account.cannotUnlinkOnly')
+                            : t('set.account.unlinkProviderTitle', { provider: p.provider })
                         }
                         onClick={() => void handleUnlinkProvider(p.provider)}
                         style={{ padding: '4px 10px', fontSize: 12 }}
                       >
-                        Unlink
+                        {t('set.account.unlink')}
                       </button>
                     </div>
                   ))}
@@ -2574,7 +2650,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   <span className="material-symbols-rounded" style={{ fontSize: 17 }}>
                     delete_forever
                   </span>
-                  Delete Account...
+                  {t('set.account.deleteAccountBtn')}
                 </button>
               ) : (
                 <div
@@ -2587,18 +2663,21 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   }}
                 >
                   <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--md-sys-color-error)' }}>
-                    Permanently Delete Account &amp; All Cloud Data
+                    {t('set.account.deleteAccountTitle')}
                   </div>
                   <p style={{ margin: 0, fontSize: 12.5, color: 'var(--md-sys-color-on-surface-variant)' }}>
-                    This permanently deletes your account, synced entries, photos, telemetry, and E2EE key slots. Type <code>DELETE</code> to confirm.
+                    <Trans
+                      i18nKey="set.account.deleteAccountDesc"
+                      components={{ code: <code /> }}
+                    />
                   </p>
                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
                     <input
                       type="text"
                       value={deleteConfirmText}
                       onChange={(e) => setDeleteConfirmText(e.target.value)}
-                      placeholder="Type DELETE"
-                      aria-label="Confirm account deletion by typing DELETE"
+                      placeholder={t('set.account.deletePlaceholder')}
+                      aria-label={t('set.account.deleteAria')}
                       className="m3-input"
                       style={{ width: 180 }}
                     />
@@ -2612,7 +2691,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                         color: 'var(--md-sys-color-on-error)',
                       }}
                     >
-                      Permanently Delete
+                      {t('set.account.permanentlyDelete')}
                     </button>
                     <button
                       type="button"
@@ -2622,7 +2701,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                         setDeleteConfirmText('');
                       }}
                     >
-                      Cancel
+                      {t('set.account.cancel')}
                     </button>
                   </div>
                 </div>
@@ -2641,10 +2720,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 <span className="material-symbols-rounded" style={{ color: 'var(--md-sys-color-primary)', fontSize: 20 }}>
                   download
                 </span>
-                Export Backup
+                {t('set.data.exportTitle')}
               </h3>
               <p className="m3-section-subtitle">
-                Download all entries, tags, categories, custom palettes, reminders, and settings as a portable JSON snapshot compatible with the mobile app.
+                {t('set.data.exportSubtitle')}
               </p>
             </div>
             <div>
@@ -2656,7 +2735,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 <span className="material-symbols-rounded" style={{ fontSize: 18 }}>
                   download
                 </span>
-                Export JSON Backup
+                {t('set.data.exportBtn')}
               </button>
             </div>
           </div>
@@ -2667,10 +2746,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 <span className="material-symbols-rounded" style={{ color: 'var(--md-sys-color-primary)', fontSize: 20 }}>
                   upload_file
                 </span>
-                Import Backup
+                {t('set.data.importTitle')}
               </h3>
               <p className="m3-section-subtitle">
-                Restore from a v2 Pawsitive JSON snapshot or legacy mobile export. Duplicate tags and categories are merged automatically.
+                {t('set.data.importSubtitle')}
               </p>
             </div>
             <div>
@@ -2678,7 +2757,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 <span className="material-symbols-rounded" style={{ fontSize: 18 }}>
                   upload_file
                 </span>
-                Choose Backup File (.json)
+                {t('set.data.chooseFileBtn')}
                 <input
                   type="file"
                   accept="application/json"
@@ -2691,11 +2770,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </label>
             </div>
             {backupStatus && (
-              <div className={`m3-banner ${backupStatus.startsWith('Error') ? 'm3-banner-error' : 'm3-banner-success'}`}>
+              <div className={`m3-banner ${backupStatus.isError ? 'm3-banner-error' : 'm3-banner-success'}`}>
                 <span className="material-symbols-rounded" style={{ fontSize: 17 }}>
-                  {backupStatus.startsWith('Error') ? 'error' : 'check_circle'}
+                  {backupStatus.isError ? 'error' : 'check_circle'}
                 </span>
-                <span>{backupStatus}</span>
+                <span>{backupStatus.text}</span>
               </div>
             )}
           </div>
@@ -2720,9 +2799,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
           <span style={{ fontWeight: 700, fontSize: 13, color: 'var(--md-sys-color-on-surface)' }}>
-            Pawsitive Web v1.3.0
+            {t('set.footer.appVersion', { version: '1.3.0' })}
           </span>
-          <span style={{ fontSize: 12, color: 'var(--md-sys-color-outline)' }}>· Protocol v1</span>
+          <span style={{ fontSize: 12, color: 'var(--md-sys-color-outline)' }}>
+            {t('set.footer.protocol', { version: 1 })}
+          </span>
         </div>
 
         {serverCompat && (
@@ -2759,14 +2840,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </span>
             <span>
               {serverCompat.reachable
-                ? `Server v${serverCompat.serverVersion} (${
-                    serverCompat.status === 'match'
-                      ? 'Matched'
-                      : serverCompat.status === 'compatible'
-                        ? 'Compatible'
-                        : 'Update Required'
-                  })`
-                : 'Offline / Standalone'}
+                ? t('set.footer.serverStatus', {
+                    version: serverCompat.serverVersion,
+                    status:
+                      serverCompat.status === 'match'
+                        ? t('set.footer.statusMatched')
+                        : serverCompat.status === 'compatible'
+                          ? t('set.footer.statusCompatible')
+                          : t('set.footer.statusUpdateRequired'),
+                  })
+                : t('set.footer.offlineStandalone')}
             </span>
             <button
               type="button"
@@ -2782,7 +2865,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 alignItems: 'center',
                 marginLeft: 2,
               }}
-              title="Refresh compatibility status"
+              title={t('set.footer.refreshTitle')}
             >
               <span className="material-symbols-rounded" style={{ fontSize: 14 }}>
                 refresh

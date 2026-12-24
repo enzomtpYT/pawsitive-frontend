@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import { useTranslation } from 'react-i18next';
 import { AuthService } from '../services/authService';
 import type { ApiTokenInfo } from '../types/models';
 import { computeHrvMetrics, parseBleHeartRateMeasurementFull } from '../utils/hrv';
@@ -80,7 +81,7 @@ type TelemetrySubTab = 'monitor' | 'overlays' | 'integrations';
 
 const OVERLAY_PRESETS: {
   id: string;
-  label: string;
+  labelKey: string;
   swatch: string;
   color: string;
   icon: WidgetIconType;
@@ -92,7 +93,7 @@ const OVERLAY_PRESETS: {
 }[] = [
   {
     id: 'classic',
-    label: 'Classic Red',
+    labelKey: 'hr.overlays.presets.classic',
     swatch: '#FF5252',
     color: '#FF5252',
     icon: 'heart',
@@ -103,7 +104,7 @@ const OVERLAY_PRESETS: {
   },
   {
     id: 'neon',
-    label: 'Neon Cyan',
+    labelKey: 'hr.overlays.presets.neon',
     swatch: '#00E5FF',
     color: '#00E5FF',
     icon: 'bolt',
@@ -114,7 +115,7 @@ const OVERLAY_PRESETS: {
   },
   {
     id: 'high-contrast',
-    label: 'High Contrast',
+    labelKey: 'hr.overlays.presets.high-contrast',
     swatch: '#FFE600',
     color: '#FFE600',
     icon: 'flame',
@@ -125,7 +126,7 @@ const OVERLAY_PRESETS: {
   },
   {
     id: 'mono',
-    label: 'Minimal Mono',
+    labelKey: 'hr.overlays.presets.mono',
     swatch: '#FFFFFF',
     color: '#FFFFFF',
     icon: 'vital_signs',
@@ -136,7 +137,7 @@ const OVERLAY_PRESETS: {
   },
   {
     id: 'rose',
-    label: 'Soft Rose',
+    labelKey: 'hr.overlays.presets.rose',
     swatch: '#FF80AB',
     color: '#FF80AB',
     icon: 'paw',
@@ -166,8 +167,8 @@ const DEFAULT_RANGE_COLORS: WidgetRangeColor[] = [
   { min_bpm: 140, max_bpm: 240, color: '#EF5350' },
 ];
 
-const OVERLAY_FONT_FAMILIES = [
-  { label: 'Inter (Default)', value: 'Inter, system-ui, sans-serif' },
+const OVERLAY_FONT_FAMILIES: { label?: string; labelKey?: string; value: string }[] = [
+  { labelKey: 'hr.overlays.interDefault', value: 'Inter, system-ui, sans-serif' },
   { label: 'DM Sans', value: '"DM Sans", system-ui, sans-serif' },
   { label: 'JetBrains Mono', value: '"JetBrains Mono", ui-monospace, monospace' },
   { label: 'Space Grotesk', value: '"Space Grotesk", system-ui, sans-serif' },
@@ -176,6 +177,7 @@ const OVERLAY_FONT_FAMILIES = [
 ];
 
 export const HeartRateView: React.FC = () => {
+  const { t, i18n } = useTranslation();
   const [activeSubTab, setActiveSubTab] = useState<TelemetrySubTab>(() => {
     const param = new URLSearchParams(window.location.search).get('hrTab');
     if (param === 'overlays' || param === 'integrations' || param === 'monitor') {
@@ -189,7 +191,9 @@ export const HeartRateView: React.FC = () => {
   const [loadingTokens, setLoadingTokens] = useState<boolean>(false);
   const [revokingTokenId, setRevokingTokenId] = useState<string | null>(null);
   const [deviceUserCode, setDeviceUserCode] = useState<string>('');
-  const [quickTokenName, setQuickTokenName] = useState<string>('External Telemetry Client');
+  const [quickTokenName, setQuickTokenName] = useState<string>(() =>
+    t('hr.integrations.defaultTokenName'),
+  );
   const [mintingQuickToken, setMintingQuickToken] = useState<boolean>(false);
   const [mintedQuickToken, setMintedQuickToken] = useState<string | null>(null);
   const [integrationNotice, setIntegrationNotice] = useState<string | null>(null);
@@ -219,10 +223,12 @@ export const HeartRateView: React.FC = () => {
     try {
       await AuthService.revokeApiToken(token.id);
       setIntegrationTokens((prev) => prev.filter((t) => t.id !== token.id));
-      setIntegrationNotice(`Revoked "${token.name}" (${token.token_prefix}...).`);
+      setIntegrationNotice(
+        t('hr.integrations.revokedNotice', { name: token.name, prefix: token.token_prefix }),
+      );
     } catch (err) {
       setIntegrationNotice(
-        err instanceof Error ? err.message : 'Failed to revoke integration token.',
+        err instanceof Error ? err.message : t('hr.integrations.revokeFailed'),
       );
     } finally {
       setRevokingTokenId(null);
@@ -230,7 +236,7 @@ export const HeartRateView: React.FC = () => {
   };
 
   const handleMintQuickTelemetryToken = async () => {
-    const trimmed = quickTokenName.trim() || 'External Telemetry Client';
+    const trimmed = quickTokenName.trim() || t('hr.integrations.defaultTokenName');
     setMintingQuickToken(true);
     setIntegrationNotice(null);
     setMintedQuickToken(null);
@@ -244,10 +250,10 @@ export const HeartRateView: React.FC = () => {
         setMintedQuickToken(created.raw_token);
       }
       await loadIntegrationTokens();
-      setIntegrationNotice(`Created 1-year read-only token "${trimmed}". Copy it now — it is shown once.`);
+      setIntegrationNotice(t('hr.integrations.createdTokenNotice', { name: trimmed }));
     } catch (err) {
       setIntegrationNotice(
-        err instanceof Error ? err.message : 'Failed to generate telemetry token.',
+        err instanceof Error ? err.message : t('hr.integrations.generateTokenFailed'),
       );
     } finally {
       setMintingQuickToken(false);
@@ -257,9 +263,9 @@ export const HeartRateView: React.FC = () => {
   const handleCopyPlainText = async (value: string, label: string) => {
     try {
       await navigator.clipboard.writeText(value);
-      setIntegrationNotice(`Copied ${label} to clipboard.`);
+      setIntegrationNotice(t('hr.integrations.copiedNotice', { label }));
     } catch {
-      setIntegrationNotice(`Copy failed — select and copy ${label} manually.`);
+      setIntegrationNotice(t('hr.integrations.copyFailedNotice', { label }));
     }
   };
 
@@ -303,9 +309,7 @@ export const HeartRateView: React.FC = () => {
   const [liveServerHrvRmssd, setLiveServerHrvRmssd] = useState<number | null>(null);
   const [batteryPercent, setBatteryPercent] = useState<number | null>(null);
   const [ingestionPaused, setIngestionPaused] = useState<boolean>(false);
-  const [statusMessage, setStatusMessage] = useState<string>(
-    'Connect Live WS or pair a Bluetooth LE monitor to start viewing telemetry.',
-  );
+  const [statusMessage, setStatusMessage] = useState<string>(() => t('hr.status.initial'));
   const wsRef = useRef<WebSocket | null>(null);
 
   // Web Bluetooth LE state
@@ -322,7 +326,7 @@ export const HeartRateView: React.FC = () => {
   const [editingWidgetId, setEditingWidgetId] = useState<string | null>(null);
   const [rotatingWidgetId, setRotatingWidgetId] = useState<string | null>(null);
   const [createdOverlay, setCreatedOverlay] = useState<{ id: string; name: string; url: string } | null>(null);
-  const [newWidgetName, setNewWidgetName] = useState<string>('Stream Heart Rate Overlay');
+  const [newWidgetName, setNewWidgetName] = useState<string>(() => t('hr.overlays.defaultName'));
   const [newWidgetFontFamily, setNewWidgetFontFamily] = useState<string>('Inter, system-ui, sans-serif');
   const [newWidgetFontSize, setNewWidgetFontSize] = useState<number>(80);
   const [newWidgetAutoScale, setNewWidgetAutoScale] = useState<boolean>(true);
@@ -489,29 +493,27 @@ export const HeartRateView: React.FC = () => {
     };
 
     if (!nav.bluetooth) {
-      setStatusMessage(
-        'Web Bluetooth API is not available in this browser (use Chrome or Edge over HTTPS/localhost).',
-      );
+      setStatusMessage(t('hr.status.webBluetoothUnavailable'));
       return;
     }
 
     try {
-      setStatusMessage('Requesting Bluetooth LE Heart Rate Monitor...');
+      setStatusMessage(t('hr.status.bleRequesting'));
       const device = await nav.bluetooth.requestDevice({
         filters: [{ services: ['heart_rate'] }],
         optionalServices: ['battery_service'],
       });
 
       bleDeviceRef.current = device;
-      setBleDeviceName(device.name || 'BLE Heart Rate Strap');
+      setBleDeviceName(device.name || t('hr.status.bleDefaultName'));
 
       device.addEventListener('gattserverdisconnected', () => {
         setBleConnected(false);
-        setStatusMessage('Bluetooth LE monitor disconnected.');
+        setStatusMessage(t('hr.status.bleDisconnected'));
       });
 
       if (!device.gatt) {
-        setStatusMessage('Selected Bluetooth device does not expose a GATT server.');
+        setStatusMessage(t('hr.status.bleNoGatt'));
         return;
       }
 
@@ -569,10 +571,12 @@ export const HeartRateView: React.FC = () => {
       });
 
       setBleConnected(true);
-      setStatusMessage(`Connected to ${device.name || 'BLE Monitor'} — streaming live GATT telemetry.`);
+      setStatusMessage(
+        t('hr.status.bleConnected', { name: device.name || t('hr.status.bleDefaultDevice') }),
+      );
     } catch (err) {
       setStatusMessage(
-        err instanceof Error ? err.message : 'Bluetooth LE pairing cancelled or failed.',
+        err instanceof Error ? err.message : t('hr.status.blePairFailed'),
       );
     }
   };
@@ -582,7 +586,7 @@ export const HeartRateView: React.FC = () => {
       bleDeviceRef.current.gatt.disconnect();
     }
     setBleConnected(false);
-    setStatusMessage('Bluetooth LE monitor disconnected.');
+    setStatusMessage(t('hr.status.bleDisconnected'));
   };
 
   const connectWebSocket = () => {
@@ -600,13 +604,13 @@ export const HeartRateView: React.FC = () => {
           ? `${activeUrl}${activeUrl.includes('?') ? '&' : '?'}access_token=${encodeURIComponent(activeToken)}`
           : activeUrl;
 
-      setStatusMessage('Connecting to WebSocket...');
+      setStatusMessage(t('hr.status.wsConnecting'));
       const ws = new WebSocket(urlWithToken);
       wsRef.current = ws;
 
       ws.onopen = () => {
         setConnected(true);
-        setStatusMessage('Connected to live telemetry stream.');
+        setStatusMessage(t('hr.status.wsConnected'));
       };
 
       ws.onmessage = (event) => {
@@ -673,16 +677,16 @@ export const HeartRateView: React.FC = () => {
       };
 
       ws.onerror = () => {
-        setStatusMessage('WebSocket error — check stream config in Settings → Wearables.');
+        setStatusMessage(t('hr.status.wsError'));
       };
 
       ws.onclose = () => {
         setConnected(false);
-        setStatusMessage('WebSocket disconnected.');
+        setStatusMessage(t('hr.status.wsDisconnected'));
       };
     } catch (err) {
       setStatusMessage(
-        err instanceof Error ? err.message : 'Failed to connect WebSocket.',
+        err instanceof Error ? err.message : t('hr.status.wsConnectFailed'),
       );
     }
   };
@@ -693,7 +697,7 @@ export const HeartRateView: React.FC = () => {
       wsRef.current = null;
     }
     setConnected(false);
-    setStatusMessage('Disconnected.');
+    setStatusMessage(t('hr.status.disconnected'));
   };
 
   const handleToggleIngestionPause = async () => {
@@ -713,22 +717,22 @@ export const HeartRateView: React.FC = () => {
         setIngestionPaused(nextPaused);
         setStatusMessage(
           nextPaused
-            ? 'Telemetry ingestion paused — overlays display idle state.'
-            : 'Telemetry ingestion resumed.',
+            ? t('hr.status.ingestionPaused')
+            : t('hr.status.ingestionResumed'),
         );
       } else {
-        setStatusMessage(`Failed to toggle pause (HTTP ${res.status}).`);
+        setStatusMessage(t('hr.status.pauseToggleFailedHttp', { status: res.status }));
       }
     } catch (err) {
       setStatusMessage(
-        err instanceof Error ? err.message : 'Failed to toggle ingestion pause.',
+        err instanceof Error ? err.message : t('hr.status.pauseToggleFailed'),
       );
     }
   };
 
   const resetOverlayForm = () => {
     setEditingWidgetId(null);
-    setNewWidgetName('Stream Heart Rate Overlay');
+    setNewWidgetName(t('hr.overlays.defaultName'));
     setNewWidgetFontFamily('Inter, system-ui, sans-serif');
     setNewWidgetFontSize(80);
     setNewWidgetAutoScale(true);
@@ -752,7 +756,7 @@ export const HeartRateView: React.FC = () => {
   const handleStartEditWidget = (w: TelemetryWidget) => {
     const cfg = w.configuration || ({} as WidgetConfiguration);
     setEditingWidgetId(w.id);
-    setNewWidgetName(w.name || 'Stream Heart Rate Overlay');
+    setNewWidgetName(w.name || t('hr.overlays.defaultName'));
     setNewWidgetFontFamily(cfg.font_family || 'Inter, system-ui, sans-serif');
     setNewWidgetFontSize(typeof cfg.font_size === 'number' && cfg.font_size > 0 ? cfg.font_size : 80);
     setNewWidgetAutoScale(cfg.auto_scale !== false);
@@ -796,7 +800,7 @@ export const HeartRateView: React.FC = () => {
     setNewWidgetSoundUrl(cfg.sound_url || '');
     setNewWidgetCss(cfg.custom_css || '');
     if (cfg.custom_css) setShowCustomCss(true);
-    setWidgetNotice(`Editing "${w.name}" — saving preserves its existing OBS Browser Source URL.`);
+    setWidgetNotice(t('hr.overlays.editingNotice', { name: w.name }));
   };
 
   const handleSaveWidget = async () => {
@@ -874,11 +878,11 @@ export const HeartRateView: React.FC = () => {
           setCreatedOverlay({ id: widgetId, name: widgetName, url: overlayUrl });
           setWidgetNotice(
             isEditing
-              ? `Overlay "${widgetName}" updated (OBS URL preserved).`
-              : `Overlay "${widgetName}" created.`,
+              ? t('hr.overlays.updatedWithUrl', { name: widgetName })
+              : t('hr.overlays.createdWithUrl', { name: widgetName }),
           );
         } else {
-          setWidgetNotice(isEditing ? 'Overlay updated.' : 'Overlay created.');
+          setWidgetNotice(isEditing ? t('hr.overlays.updated') : t('hr.overlays.created'));
         }
         if (isEditing) {
           setEditingWidgetId(null);
@@ -886,11 +890,13 @@ export const HeartRateView: React.FC = () => {
         await fetchWidgets();
       } else {
         setWidgetNotice(
-          `Failed to ${isEditing ? 'update' : 'create'} overlay (HTTP ${res.status}).`,
+          isEditing
+            ? t('hr.overlays.updateFailedHttp', { status: res.status })
+            : t('hr.overlays.createFailedHttp', { status: res.status }),
         );
       }
     } catch (err) {
-      setWidgetNotice(err instanceof Error ? err.message : 'Failed to save widget.');
+      setWidgetNotice(err instanceof Error ? err.message : t('hr.overlays.saveFailed'));
     }
   };
 
@@ -912,13 +918,13 @@ export const HeartRateView: React.FC = () => {
           updated?.share_token,
         );
         setCreatedOverlay({ id: w.id, name: updated?.name || w.name, url: nextUrl });
-        setWidgetNotice(`Rotated share token for "${w.name}". Update your OBS Browser Source URL.`);
+        setWidgetNotice(t('hr.overlays.rotatedToken', { name: w.name }));
         await fetchWidgets();
       } else {
-        setWidgetNotice(`Failed to rotate share token (HTTP ${res.status}).`);
+        setWidgetNotice(t('hr.overlays.rotateFailedHttp', { status: res.status }));
       }
     } catch (err) {
-      setWidgetNotice(err instanceof Error ? err.message : 'Failed to rotate share token.');
+      setWidgetNotice(err instanceof Error ? err.message : t('hr.overlays.rotateFailed'));
     } finally {
       setRotatingWidgetId(null);
     }
@@ -951,9 +957,9 @@ export const HeartRateView: React.FC = () => {
         : buildWidgetOverlayUrl(window.location.origin, target.id, target.share_token);
     try {
       await navigator.clipboard.writeText(url);
-      setWidgetNotice(`Copied OBS Browser Source URL: ${url}`);
+      setWidgetNotice(t('hr.overlays.copiedObsUrl', { url }));
     } catch {
-      setWidgetNotice(`OBS Browser Source URL: ${url}`);
+      setWidgetNotice(t('hr.overlays.obsUrlNotice', { url }));
     }
   };
 
@@ -975,11 +981,11 @@ export const HeartRateView: React.FC = () => {
       : null;
 
   const getZoneInfo = (bpmVal: number | null) => {
-    if (bpmVal === null) return { label: 'No Signal', color: '#90909A' };
-    if (bpmVal < 95) return { label: 'Resting', color: '#66BB6A' };
-    if (bpmVal < 120) return { label: 'Light', color: '#9CCC65' };
-    if (bpmVal < 145) return { label: 'Cardio', color: '#FFA726' };
-    return { label: 'Peak', color: '#EF5350' };
+    if (bpmVal === null) return { label: t('hr.monitor.zones.noSignal'), color: '#90909A' };
+    if (bpmVal < 95) return { label: t('hr.monitor.zones.resting'), color: '#66BB6A' };
+    if (bpmVal < 120) return { label: t('hr.monitor.zones.light'), color: '#9CCC65' };
+    if (bpmVal < 145) return { label: t('hr.monitor.zones.cardio'), color: '#FFA726' };
+    return { label: t('hr.monitor.zones.peak'), color: '#EF5350' };
   };
 
   const zone = getZoneInfo(currentBpm);
@@ -1058,7 +1064,7 @@ export const HeartRateView: React.FC = () => {
           <div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
               <h2 style={{ margin: 0, fontSize: 18, fontWeight: 700 }}>
-                Heart Rate &amp; Wearable Telemetry
+                {t('hr.header.title')}
               </h2>
               <span
                 className="m3-status-pill"
@@ -1086,12 +1092,12 @@ export const HeartRateView: React.FC = () => {
                   }}
                 />
                 {ingestionPaused
-                  ? 'Paused'
+                  ? t('hr.header.paused')
                   : connected
-                    ? 'Live · WS'
+                    ? t('hr.header.liveWs')
                     : bleConnected
-                      ? `Live · ${bleDeviceName || 'BLE'}`
-                      : 'Offline'}
+                      ? t('hr.header.liveBle', { name: bleDeviceName || t('hr.status.bleDefaultDevice') })
+                      : t('hr.header.offline')}
               </span>
               {batteryPercent !== null && (
                 <span
@@ -1100,7 +1106,7 @@ export const HeartRateView: React.FC = () => {
                     background: 'var(--md-sys-color-surface-container)',
                     color: 'var(--md-sys-color-on-surface-variant)',
                   }}
-                  title="Wearable Battery Level"
+                  title={t('hr.header.batteryTitle')}
                 >
                   <span className="material-symbols-rounded" style={{ fontSize: 14 }}>
                     battery_full
@@ -1113,8 +1119,12 @@ export const HeartRateView: React.FC = () => {
                   className="m3-status-pill"
                   title={
                     hrvSummary
-                      ? `RMSSD ${hrvSummary.rmssd} ms · SDNN ${hrvSummary.sdnn} ms (${hrvSummary.sampleCount} RR intervals)`
-                      : `HRV RMSSD ${displayRmssd} ms`
+                      ? t('hr.hrv.titleSummary', {
+                          rmssd: hrvSummary.rmssd,
+                          sdnn: hrvSummary.sdnn,
+                          count: hrvSummary.sampleCount,
+                        })
+                      : t('hr.hrv.titleSimple', { rmssd: displayRmssd })
                   }
                   style={{
                     background:
@@ -1134,9 +1144,9 @@ export const HeartRateView: React.FC = () => {
                   <span className="material-symbols-rounded" style={{ fontSize: 14 }}>
                     monitor_heart
                   </span>
-                  HRV {displayRmssd} ms
-                  {hrvSummary ? ` · SDNN ${hrvSummary.sdnn} ms` : ''}
-                  {displayRecovery ? ` · ${displayRecovery}` : ''}
+                  {t('hr.hrv.pill', { rmssd: displayRmssd })}
+                  {hrvSummary ? t('hr.hrv.sdnnSuffix', { sdnn: hrvSummary.sdnn }) : ''}
+                  {displayRecovery ? ` · ${t(`hr.hrv.recovery.${displayRecovery.toLowerCase()}`)}` : ''}
                 </span>
               )}
             </div>
@@ -1151,14 +1161,14 @@ export const HeartRateView: React.FC = () => {
                 <span className="material-symbols-rounded" style={{ fontSize: 17 }}>
                   sensors
                 </span>
-                Connect Live WS
+                {t('hr.header.connectWs')}
               </button>
             ) : (
               <button type="button" className="m3-btn-outlined" onClick={disconnectWebSocket}>
                 <span className="material-symbols-rounded" style={{ fontSize: 17 }}>
                   link_off
                 </span>
-                Disconnect WS
+                {t('hr.header.disconnectWs')}
               </button>
             )}
 
@@ -1167,19 +1177,19 @@ export const HeartRateView: React.FC = () => {
                 type="button"
                 className="m3-btn-tonal"
                 onClick={() => void connectBleMonitor()}
-                title="Pair a Bluetooth LE Heart Rate Monitor (0x180D) directly in the browser"
+                title={t('hr.header.pairBleTitle')}
               >
                 <span className="material-symbols-rounded" style={{ fontSize: 17 }}>
                   bluetooth_searching
                 </span>
-                Pair BLE Monitor
+                {t('hr.header.pairBle')}
               </button>
             ) : (
               <button type="button" className="m3-btn-outlined" onClick={disconnectBleMonitor}>
                 <span className="material-symbols-rounded" style={{ fontSize: 17 }}>
                   bluetooth_connected
                 </span>
-                Disconnect BLE
+                {t('hr.header.disconnectBle')}
               </button>
             )}
 
@@ -1196,7 +1206,7 @@ export const HeartRateView: React.FC = () => {
               <span className="material-symbols-rounded" style={{ fontSize: 17 }}>
                 {ingestionPaused ? 'play_arrow' : 'pause'}
               </span>
-              {ingestionPaused ? 'Resume' : 'Pause'}
+              {ingestionPaused ? t('hr.header.resume') : t('hr.header.pause')}
             </button>
 
             {samples.length > 0 && (
@@ -1204,7 +1214,7 @@ export const HeartRateView: React.FC = () => {
                 <span className="material-symbols-rounded" style={{ fontSize: 17 }}>
                   restart_alt
                 </span>
-                Clear
+                {t('hr.header.clear')}
               </button>
             )}
           </div>
@@ -1213,7 +1223,7 @@ export const HeartRateView: React.FC = () => {
 
       {/* 3-Tab Segmented Bar: Live Monitor | OBS Overlays | Integrations */}
       <div className="subtab-bar-wrap">
-        <div className="segmented-group" role="tablist" aria-label="Heart Rate sections">
+        <div className="segmented-group" role="tablist" aria-label={t('hr.tabs.ariaLabel')}>
           <button
             type="button"
             role="tab"
@@ -1224,7 +1234,7 @@ export const HeartRateView: React.FC = () => {
             <span className="material-symbols-rounded" style={{ fontSize: 16 }}>
               monitoring
             </span>
-            Live Monitor
+            {t('hr.tabs.monitor')}
           </button>
           <button
             type="button"
@@ -1236,7 +1246,7 @@ export const HeartRateView: React.FC = () => {
             <span className="material-symbols-rounded" style={{ fontSize: 16 }}>
               tv
             </span>
-            OBS Overlays
+            {t('hr.tabs.overlays')}
             {widgets.length > 0 && (
               <span
                 style={{
@@ -1260,12 +1270,12 @@ export const HeartRateView: React.FC = () => {
             <span className="material-symbols-rounded" style={{ fontSize: 16 }}>
               hub
             </span>
-            Integrations
+            {t('hr.tabs.integrations')}
           </button>
         </div>
 
         <span style={{ fontSize: 12, color: 'var(--md-sys-color-outline)' }}>
-          Wear OS pairing, Session Bridge &amp; endpoint overrides live in Settings → Wearables.
+          {t('hr.tabs.settingsHint')}
         </span>
       </div>
 
@@ -1285,7 +1295,7 @@ export const HeartRateView: React.FC = () => {
             >
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                 <span style={{ fontSize: 13, fontWeight: 700, color: 'var(--md-sys-color-on-surface-variant)' }}>
-                  Current Heart Rate
+                  {t('hr.monitor.currentHr')}
                 </span>
                 <span
                   className="m3-status-pill"
@@ -1331,7 +1341,7 @@ export const HeartRateView: React.FC = () => {
                       color: 'var(--md-sys-color-on-surface-variant)',
                     }}
                   >
-                    BPM
+                    {t('hr.monitor.bpm')}
                   </span>
                 </div>
               </div>
@@ -1348,7 +1358,7 @@ export const HeartRateView: React.FC = () => {
               >
                 <div>
                   <div style={{ fontSize: 11, color: 'var(--md-sys-color-outline)', fontWeight: 600 }}>
-                    Session Min
+                    {t('hr.monitor.sessionMin')}
                   </div>
                   <div style={{ fontSize: 16, fontWeight: 700, fontVariantNumeric: 'tabular-nums', marginTop: 2 }}>
                     {minBpm ?? '--'}
@@ -1356,7 +1366,7 @@ export const HeartRateView: React.FC = () => {
                 </div>
                 <div>
                   <div style={{ fontSize: 11, color: 'var(--md-sys-color-outline)', fontWeight: 600 }}>
-                    Session Avg
+                    {t('hr.monitor.sessionAvg')}
                   </div>
                   <div style={{ fontSize: 16, fontWeight: 700, fontVariantNumeric: 'tabular-nums', marginTop: 2 }}>
                     {avgBpm ?? '--'}
@@ -1364,7 +1374,7 @@ export const HeartRateView: React.FC = () => {
                 </div>
                 <div>
                   <div style={{ fontSize: 11, color: 'var(--md-sys-color-outline)', fontWeight: 600 }}>
-                    Session Max
+                    {t('hr.monitor.sessionMax')}
                   </div>
                   <div style={{ fontSize: 16, fontWeight: 700, fontVariantNumeric: 'tabular-nums', marginTop: 2 }}>
                     {maxBpm ?? '--'}
@@ -1391,7 +1401,7 @@ export const HeartRateView: React.FC = () => {
                   marginBottom: 12,
                 }}
               >
-                <span style={{ fontWeight: 700, fontSize: 15 }}>Real-Time Telemetry Stream</span>
+                <span style={{ fontWeight: 700, fontSize: 15 }}>{t('hr.monitor.streamTitle')}</span>
                 <span
                   style={{
                     fontSize: 12,
@@ -1399,7 +1409,9 @@ export const HeartRateView: React.FC = () => {
                     color: isLive ? '#66BB6A' : 'var(--md-sys-color-outline)',
                   }}
                 >
-                  {samples.length > 0 ? `${samples.length} samples` : '60s rolling window'}
+                  {samples.length > 0
+                    ? t('hr.monitor.sampleCount', { count: samples.length })
+                    : t('hr.monitor.rollingWindow')}
                 </span>
               </div>
 
@@ -1422,7 +1434,7 @@ export const HeartRateView: React.FC = () => {
                   <span className="material-symbols-rounded" style={{ fontSize: 24, opacity: 0.7 }}>
                     vital_signs
                   </span>
-                  <span>Waiting for wearable heart rate telemetry...</span>
+                  <span>{t('hr.monitor.waitingTelemetry')}</span>
                 </div>
               ) : (
                 <svg
@@ -1479,8 +1491,8 @@ export const HeartRateView: React.FC = () => {
                   marginTop: 8,
                 }}
               >
-                <span>60s ago</span>
-                <span>Now</span>
+                <span>{t('hr.monitor.ago60s')}</span>
+                <span>{t('hr.monitor.now')}</span>
               </div>
             </div>
           </div>
@@ -1493,10 +1505,10 @@ export const HeartRateView: React.FC = () => {
                   <span className="material-symbols-rounded" style={{ color: 'var(--md-sys-color-primary)', fontSize: 20 }}>
                     bar_chart
                   </span>
-                  Telemetry Window Statistics
+                  {t('hr.stats.title')}
                 </h3>
                 <p className="m3-section-subtitle">
-                  Aggregated server heart rate range, active minutes, and estimated energy burn.
+                  {t('hr.stats.subtitle')}
                 </p>
               </div>
               <div className="segmented-group">
@@ -1519,11 +1531,11 @@ export const HeartRateView: React.FC = () => {
                   <span className="material-symbols-rounded" style={{ fontSize: 15, color: '#66BB6A' }}>
                     south
                   </span>
-                  Min BPM
+                  {t('hr.stats.minBpm')}
                 </span>
                 <div className="m3-stat-tile-value">
                   {serverStats?.minimum_beats_per_minute ?? 0}
-                  <span className="m3-stat-tile-unit">bpm</span>
+                  <span className="m3-stat-tile-unit">{t('hr.stats.unitBpm')}</span>
                 </div>
               </div>
 
@@ -1532,11 +1544,11 @@ export const HeartRateView: React.FC = () => {
                   <span className="material-symbols-rounded" style={{ fontSize: 15, color: 'var(--md-sys-color-primary)' }}>
                     monitoring
                   </span>
-                  Average BPM
+                  {t('hr.stats.avgBpm')}
                 </span>
                 <div className="m3-stat-tile-value">
                   {serverStats?.average_beats_per_minute ?? 0}
-                  <span className="m3-stat-tile-unit">bpm</span>
+                  <span className="m3-stat-tile-unit">{t('hr.stats.unitBpm')}</span>
                 </div>
               </div>
 
@@ -1545,11 +1557,11 @@ export const HeartRateView: React.FC = () => {
                   <span className="material-symbols-rounded" style={{ fontSize: 15, color: '#EF5350' }}>
                     north
                   </span>
-                  Max BPM
+                  {t('hr.stats.maxBpm')}
                 </span>
                 <div className="m3-stat-tile-value">
                   {serverStats?.maximum_beats_per_minute ?? 0}
-                  <span className="m3-stat-tile-unit">bpm</span>
+                  <span className="m3-stat-tile-unit">{t('hr.stats.unitBpm')}</span>
                 </div>
               </div>
 
@@ -1558,11 +1570,11 @@ export const HeartRateView: React.FC = () => {
                   <span className="material-symbols-rounded" style={{ fontSize: 15, color: '#FFA726' }}>
                     timer
                   </span>
-                  Active Time
+                  {t('hr.stats.activeTime')}
                 </span>
                 <div className="m3-stat-tile-value">
                   {Math.round((serverStats?.ACTIVE_TIME_SECONDS ?? 0) / 60)}
-                  <span className="m3-stat-tile-unit">min</span>
+                  <span className="m3-stat-tile-unit">{t('hr.stats.unitMin')}</span>
                 </div>
               </div>
 
@@ -1571,11 +1583,11 @@ export const HeartRateView: React.FC = () => {
                   <span className="material-symbols-rounded" style={{ fontSize: 15, color: '#FF7043' }}>
                     local_fire_department
                   </span>
-                  Energy Burn
+                  {t('hr.stats.energyBurn')}
                 </span>
                 <div className="m3-stat-tile-value">
                   {serverStats?.CALORIES_BURNED ?? 0}
-                  <span className="m3-stat-tile-unit">kcal</span>
+                  <span className="m3-stat-tile-unit">{t('hr.stats.unitKcal')}</span>
                 </div>
               </div>
             </div>
@@ -1607,13 +1619,13 @@ export const HeartRateView: React.FC = () => {
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
                 <span style={{ fontWeight: 700, fontSize: 14, color: '#81C784', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
                   <span className="material-symbols-rounded" style={{ fontSize: 18 }}>check_circle</span>
-                  Overlay Ready: {createdOverlay.name}
+                  {t('hr.overlays.overlayReady', { name: createdOverlay.name })}
                 </span>
                 <button
                   type="button"
                   className="m3-icon-btn"
                   onClick={() => setCreatedOverlay(null)}
-                  title="Dismiss"
+                  title={t('hr.overlays.dismiss')}
                 >
                   <span className="material-symbols-rounded" style={{ fontSize: 18 }}>close</span>
                 </button>
@@ -1638,7 +1650,7 @@ export const HeartRateView: React.FC = () => {
                   onClick={() => void handleCopyWidgetUrl(createdOverlay.url)}
                 >
                   <span className="material-symbols-rounded" style={{ fontSize: 16 }}>content_copy</span>
-                  Copy OBS URL
+                  {t('hr.overlays.copyObsUrl')}
                 </button>
                 <a
                   href={createdOverlay.url}
@@ -1648,10 +1660,10 @@ export const HeartRateView: React.FC = () => {
                   style={{ textDecoration: 'none' }}
                 >
                   <span className="material-symbols-rounded" style={{ fontSize: 16 }}>open_in_new</span>
-                  Open Preview
+                  {t('hr.overlays.openPreview')}
                 </a>
                 <span style={{ fontSize: 12, color: 'var(--md-sys-color-on-surface-variant)' }}>
-                  Recommended OBS Browser Source: 1920×1080 (canvas alignment) or 400×140 (compact).
+                  {t('hr.overlays.recommendedSize')}
                 </span>
               </div>
             </div>
@@ -1666,10 +1678,10 @@ export const HeartRateView: React.FC = () => {
                   <span className="material-symbols-rounded" style={{ color: 'var(--md-sys-color-primary)', fontSize: 18 }}>
                     visibility
                   </span>
-                  Live Overlay Preview
+                  {t('hr.overlays.livePreviewTitle')}
                 </h3>
                 <span style={{ fontSize: 11.5, color: 'var(--md-sys-color-outline)' }}>
-                  Transparent in OBS
+                  {t('hr.overlays.transparentInObs')}
                 </span>
               </div>
 
@@ -1712,7 +1724,7 @@ export const HeartRateView: React.FC = () => {
                       {previewThresholdImage ? (
                         <img
                           src={previewThresholdImage}
-                          alt="Threshold preview"
+                          alt={t('hr.overlays.thresholdPreviewAlt')}
                           style={{ width: '0.95em', height: '0.95em', objectFit: 'contain', display: 'block' }}
                         />
                       ) : (
@@ -1746,7 +1758,7 @@ export const HeartRateView: React.FC = () => {
                           textShadow: '0 1px 6px rgba(0,0,0,0.5)',
                         }}
                       >
-                        BPM
+                        {t('hr.monitor.bpm')}
                       </span>
                     )}
                   </div>
@@ -1768,7 +1780,7 @@ export const HeartRateView: React.FC = () => {
               {/* Test Pulse Controls */}
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
                 <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--md-sys-color-on-surface-variant)' }}>
-                  Test Pulse
+                  {t('hr.overlays.testPulse')}
                 </span>
                 <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                   {[72, 98, 134, 162].map((testVal) => (
@@ -1787,10 +1799,10 @@ export const HeartRateView: React.FC = () => {
                     className="m3-chip"
                     style={{ padding: '4px 10px', fontSize: 11.5 }}
                     onClick={() => handleUpdatePreviewBpm(65 + Math.floor(Math.random() * 95))}
-                    title="Simulate random BPM change"
+                    title={t('hr.overlays.randomTitle')}
                   >
                     <span className="material-symbols-rounded" style={{ fontSize: 14 }}>casino</span>
-                    Random
+                    {t('hr.overlays.random')}
                   </button>
                 </div>
               </div>
@@ -1798,7 +1810,7 @@ export const HeartRateView: React.FC = () => {
               {/* Clean Color-Dot Style Presets (Zero Emojis) */}
               <div style={{ paddingTop: 12, borderTop: '1px solid var(--md-sys-color-outline-variant)' }}>
                 <span className="m3-field-label" style={{ marginBottom: 8 }}>
-                  Style Presets
+                  {t('hr.overlays.stylePresets')}
                 </span>
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
                   {OVERLAY_PRESETS.map((preset) => (
@@ -1819,7 +1831,7 @@ export const HeartRateView: React.FC = () => {
                           flexShrink: 0,
                         }}
                       />
-                      {preset.label}
+                      {t(preset.labelKey)}
                     </button>
                   ))}
                 </div>
@@ -1834,43 +1846,43 @@ export const HeartRateView: React.FC = () => {
                     <span className="material-symbols-rounded" style={{ color: 'var(--md-sys-color-primary)', fontSize: 20 }}>
                       tune
                     </span>
-                    Broadcast Widgets &amp; OBS Overlays
+                    {t('hr.overlays.studioTitle')}
                   </h3>
                   <p className="m3-section-subtitle">
-                    Configure appearance, motion, and canvas alignment, then generate a public Browser Source URL.
+                    {t('hr.overlays.studioSubtitle')}
                   </p>
                 </div>
               </div>
 
               <div className="overlay-form-grid">
                 <div>
-                  <label className="m3-field-label">Overlay Name</label>
+                  <label className="m3-field-label">{t('hr.overlays.overlayNameLabel')}</label>
                   <input
                     type="text"
                     value={newWidgetName}
                     onChange={(e) => setNewWidgetName(e.target.value)}
-                    placeholder="Overlay name..."
+                    placeholder={t('hr.overlays.overlayNamePlaceholder')}
                     className="m3-input"
                   />
                 </div>
 
                 <div>
-                  <label className="m3-field-label">Canvas Alignment</label>
+                  <label className="m3-field-label">{t('hr.overlays.canvasAlignmentLabel')}</label>
                   <select
                     value={newWidgetAlignment}
                     onChange={(e) => setNewWidgetAlignment(e.target.value as WidgetAlignment)}
                     className="m3-select"
                   >
-                    <option value="top-left">Top Left</option>
-                    <option value="top-right">Top Right</option>
-                    <option value="center">Center</option>
-                    <option value="bottom-left">Bottom Left</option>
-                    <option value="bottom-right">Bottom Right</option>
+                    <option value="top-left">{t('hr.overlays.alignments.top-left')}</option>
+                    <option value="top-right">{t('hr.overlays.alignments.top-right')}</option>
+                    <option value="center">{t('hr.overlays.alignments.center')}</option>
+                    <option value="bottom-left">{t('hr.overlays.alignments.bottom-left')}</option>
+                    <option value="bottom-right">{t('hr.overlays.alignments.bottom-right')}</option>
                   </select>
                 </div>
 
                 <div>
-                  <label className="m3-field-label">Font Size (16–360 px)</label>
+                  <label className="m3-field-label">{t('hr.overlays.fontSizeLabel')}</label>
                   <input
                     type="number"
                     min={16}
@@ -1897,7 +1909,7 @@ export const HeartRateView: React.FC = () => {
                 </div>
 
                 <div>
-                  <label className="m3-field-label">Base Color</label>
+                  <label className="m3-field-label">{t('hr.overlays.baseColorLabel')}</label>
                   <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
                     <input
                       type="color"
@@ -1925,93 +1937,93 @@ export const HeartRateView: React.FC = () => {
                 </div>
 
                 <div>
-                  <label className="m3-field-label">Icon Symbol</label>
+                  <label className="m3-field-label">{t('hr.overlays.iconSymbolLabel')}</label>
                   <select
                     value={newWidgetIconType}
                     onChange={(e) => setNewWidgetIconType(e.target.value as WidgetIconType)}
                     className="m3-select"
                   >
-                    <option value="heart">Heart</option>
-                    <option value="vital_signs">Vital Signs Pulse</option>
-                    <option value="flame">Flame</option>
-                    <option value="bolt">Lightning Bolt</option>
-                    <option value="paw">Paw Print</option>
-                    <option value="ecg">ECG Wave</option>
-                    <option value="medical">Medical Cross</option>
-                    <option value="custom_emoji">Custom Emoji</option>
+                    <option value="heart">{t('hr.overlays.icons.heart')}</option>
+                    <option value="vital_signs">{t('hr.overlays.icons.vital_signs')}</option>
+                    <option value="flame">{t('hr.overlays.icons.flame')}</option>
+                    <option value="bolt">{t('hr.overlays.icons.bolt')}</option>
+                    <option value="paw">{t('hr.overlays.icons.paw')}</option>
+                    <option value="ecg">{t('hr.overlays.icons.ecg')}</option>
+                    <option value="medical">{t('hr.overlays.icons.medical')}</option>
+                    <option value="custom_emoji">{t('hr.overlays.icons.custom_emoji')}</option>
                   </select>
                 </div>
 
                 {newWidgetIconType === 'custom_emoji' ? (
                   <div>
-                    <label className="m3-field-label">Custom Emoji</label>
+                    <label className="m3-field-label">{t('hr.overlays.customEmojiLabel')}</label>
                     <input
                       type="text"
                       value={newWidgetCustomEmoji}
                       onChange={(e) => setNewWidgetCustomEmoji(e.target.value)}
-                      placeholder="Single emoji or glyph"
+                      placeholder={t('hr.overlays.customEmojiPlaceholder')}
                       className="m3-input"
                     />
                   </div>
                 ) : (
                   <div>
-                    <label className="m3-field-label">Beat Animation</label>
+                    <label className="m3-field-label">{t('hr.overlays.beatAnimationLabel')}</label>
                     <select
                       value={newWidgetBeatAnimation}
                       onChange={(e) => setNewWidgetBeatAnimation(e.target.value as WidgetBeatAnimation)}
                       className="m3-select"
                     >
-                      <option value="smooth">Smooth Pulse</option>
-                      <option value="heartbeat">Lub-Dub Heartbeat</option>
-                      <option value="glow">Glow Pulse</option>
-                      <option value="bounce">Gentle Bounce</option>
-                      <option value="none">Static</option>
+                      <option value="smooth">{t('hr.overlays.beatAnimations.smooth')}</option>
+                      <option value="heartbeat">{t('hr.overlays.beatAnimations.heartbeat')}</option>
+                      <option value="glow">{t('hr.overlays.beatAnimations.glow')}</option>
+                      <option value="bounce">{t('hr.overlays.beatAnimations.bounce')}</option>
+                      <option value="none">{t('hr.overlays.beatAnimations.none')}</option>
                     </select>
                   </div>
                 )}
 
                 {newWidgetIconType === 'custom_emoji' && (
                   <div>
-                    <label className="m3-field-label">Beat Animation</label>
+                    <label className="m3-field-label">{t('hr.overlays.beatAnimationLabel')}</label>
                     <select
                       value={newWidgetBeatAnimation}
                       onChange={(e) => setNewWidgetBeatAnimation(e.target.value as WidgetBeatAnimation)}
                       className="m3-select"
                     >
-                      <option value="smooth">Smooth Pulse</option>
-                      <option value="heartbeat">Lub-Dub Heartbeat</option>
-                      <option value="glow">Glow Pulse</option>
-                      <option value="bounce">Gentle Bounce</option>
-                      <option value="none">Static</option>
+                      <option value="smooth">{t('hr.overlays.beatAnimations.smooth')}</option>
+                      <option value="heartbeat">{t('hr.overlays.beatAnimations.heartbeat')}</option>
+                      <option value="glow">{t('hr.overlays.beatAnimations.glow')}</option>
+                      <option value="bounce">{t('hr.overlays.beatAnimations.bounce')}</option>
+                      <option value="none">{t('hr.overlays.beatAnimations.none')}</option>
                     </select>
                   </div>
                 )}
 
                 <div>
-                  <label className="m3-field-label">Number Transition</label>
+                  <label className="m3-field-label">{t('hr.overlays.numberTransitionLabel')}</label>
                   <select
                     value={newWidgetNumberAnimation}
                     onChange={(e) => setNewWidgetNumberAnimation(e.target.value as WidgetNumberAnimation)}
                     className="m3-select"
                   >
-                    <option value="pop">Pop Scale</option>
-                    <option value="fade">Subtle Fade</option>
-                    <option value="slide">Slide Up</option>
-                    <option value="none">Instant</option>
+                    <option value="pop">{t('hr.overlays.numberTransitions.pop')}</option>
+                    <option value="fade">{t('hr.overlays.numberTransitions.fade')}</option>
+                    <option value="slide">{t('hr.overlays.numberTransitions.slide')}</option>
+                    <option value="none">{t('hr.overlays.numberTransitions.none')}</option>
                   </select>
                 </div>
 
                 <div>
-                  <label className="m3-field-label">Font Family</label>
+                  <label className="m3-field-label">{t('hr.overlays.fontFamilyLabel')}</label>
                   <select
-                    aria-label="Overlay font family"
+                    aria-label={t('hr.overlays.fontFamilyAria')}
                     value={newWidgetFontFamily}
                     onChange={(e) => setNewWidgetFontFamily(e.target.value)}
                     className="m3-select"
                   >
                     {OVERLAY_FONT_FAMILIES.map((f) => (
                       <option key={f.value} value={f.value}>
-                        {f.label}
+                        {f.labelKey ? t(f.labelKey) : f.label}
                       </option>
                     ))}
                   </select>
@@ -2023,7 +2035,7 @@ export const HeartRateView: React.FC = () => {
                 <div className="m3-surface-inset" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                     <span className="m3-field-label" style={{ marginBottom: 0 }}>
-                      Custom BPM Zone Colors
+                      {t('hr.overlays.zoneColorsTitle')}
                     </span>
                     <button
                       type="button"
@@ -2036,14 +2048,14 @@ export const HeartRateView: React.FC = () => {
                         ])
                       }
                     >
-                      + Add Zone
+                      {t('hr.overlays.addZone')}
                     </button>
                   </div>
                   {newWidgetRangeColors.map((rc, idx) => (
                     <div key={idx} style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
                       <input
                         type="number"
-                        aria-label={`Zone ${idx + 1} min BPM`}
+                        aria-label={t('hr.overlays.zoneMinAria', { index: idx + 1 })}
                         value={rc.min_bpm}
                         onChange={(e) =>
                           setNewWidgetRangeColors((prev) =>
@@ -2058,7 +2070,7 @@ export const HeartRateView: React.FC = () => {
                       <span style={{ fontSize: 12 }}>–</span>
                       <input
                         type="number"
-                        aria-label={`Zone ${idx + 1} max BPM`}
+                        aria-label={t('hr.overlays.zoneMaxAria', { index: idx + 1 })}
                         value={rc.max_bpm}
                         onChange={(e) =>
                           setNewWidgetRangeColors((prev) =>
@@ -2070,10 +2082,10 @@ export const HeartRateView: React.FC = () => {
                         className="m3-input"
                         style={{ width: 72, padding: '4px 8px', fontSize: 12 }}
                       />
-                      <span style={{ fontSize: 11.5, color: 'var(--md-sys-color-outline)' }}>BPM</span>
+                      <span style={{ fontSize: 11.5, color: 'var(--md-sys-color-outline)' }}>{t('hr.monitor.bpm')}</span>
                       <input
                         type="color"
-                        aria-label={`Zone ${idx + 1} color`}
+                        aria-label={t('hr.overlays.zoneColorAria', { index: idx + 1 })}
                         value={rc.color}
                         onChange={(e) =>
                           setNewWidgetRangeColors((prev) =>
@@ -2086,7 +2098,7 @@ export const HeartRateView: React.FC = () => {
                         <button
                           type="button"
                           className="m3-icon-btn"
-                          aria-label={`Remove zone ${idx + 1}`}
+                          aria-label={t('hr.overlays.removeZoneAria', { index: idx + 1 })}
                           onClick={() =>
                             setNewWidgetRangeColors((prev) => prev.filter((_, i) => i !== idx))
                           }
@@ -2105,7 +2117,7 @@ export const HeartRateView: React.FC = () => {
                 <div className="m3-surface-inset" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                     <span className="m3-field-label" style={{ marginBottom: 0 }}>
-                      BPM Image Thresholds
+                      {t('hr.overlays.imageThresholdsTitle')}
                     </span>
                     <button
                       type="button"
@@ -2118,19 +2130,19 @@ export const HeartRateView: React.FC = () => {
                         ])
                       }
                     >
-                      + Add Image
+                      {t('hr.overlays.addImage')}
                     </button>
                   </div>
                   {newWidgetImageThresholds.length === 0 ? (
                     <span style={{ fontSize: 11.5, color: 'var(--md-sys-color-outline)' }}>
-                      Swap the heart icon with a custom image above a BPM threshold.
+                      {t('hr.overlays.imageThresholdsEmpty')}
                     </span>
                   ) : (
                     newWidgetImageThresholds.map((th, idx) => (
                       <div key={idx} style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
                         <input
                           type="number"
-                          aria-label={`Threshold ${idx + 1} min BPM`}
+                          aria-label={t('hr.overlays.thresholdMinAria', { index: idx + 1 })}
                           value={th.min_bpm}
                           onChange={(e) =>
                             setNewWidgetImageThresholds((prev) =>
@@ -2141,11 +2153,11 @@ export const HeartRateView: React.FC = () => {
                           }
                           className="m3-input"
                           style={{ width: 70, padding: '4px 8px', fontSize: 12 }}
-                          placeholder="BPM"
+                          placeholder={t('hr.monitor.bpm')}
                         />
                         <input
                           type="url"
-                          aria-label={`Threshold ${idx + 1} image URL`}
+                          aria-label={t('hr.overlays.thresholdUrlAria', { index: idx + 1 })}
                           value={th.image_url}
                           onChange={(e) =>
                             setNewWidgetImageThresholds((prev) =>
@@ -2161,7 +2173,7 @@ export const HeartRateView: React.FC = () => {
                         <button
                           type="button"
                           className="m3-icon-btn"
-                          aria-label={`Remove image threshold ${idx + 1}`}
+                          aria-label={t('hr.overlays.removeThresholdAria', { index: idx + 1 })}
                           onClick={() =>
                             setNewWidgetImageThresholds((prev) => prev.filter((_, i) => i !== idx))
                           }
@@ -2176,26 +2188,26 @@ export const HeartRateView: React.FC = () => {
 
                 <div className="m3-surface-inset" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                   <span className="m3-field-label" style={{ marginBottom: 0 }}>
-                    Sound Alert (Optional)
+                    {t('hr.overlays.soundAlertTitle')}
                   </span>
                   <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
                     <input
                       type="number"
                       min={40}
                       max={250}
-                      aria-label="Sound alert BPM threshold"
+                      aria-label={t('hr.overlays.soundAlertBpmAria')}
                       value={newWidgetSoundAlertBpm}
                       onChange={(e) => setNewWidgetSoundAlertBpm(e.target.value)}
-                      placeholder="Alert BPM (e.g. 150)"
+                      placeholder={t('hr.overlays.soundAlertBpmPlaceholder')}
                       className="m3-input"
                       style={{ width: 150, padding: '5px 8px', fontSize: 12 }}
                     />
                     <input
                       type="url"
-                      aria-label="Sound alert audio URL"
+                      aria-label={t('hr.overlays.soundAlertUrlAria')}
                       value={newWidgetSoundUrl}
                       onChange={(e) => setNewWidgetSoundUrl(e.target.value)}
-                      placeholder="Audio URL (or built-in chime)"
+                      placeholder={t('hr.overlays.soundAlertUrlPlaceholder')}
                       className="m3-input"
                       style={{ flex: 1, padding: '5px 8px', fontSize: 12 }}
                     />
@@ -2206,7 +2218,7 @@ export const HeartRateView: React.FC = () => {
               {/* Display Options */}
               <div>
                 <span className="m3-field-label" style={{ marginBottom: 8 }}>
-                  Display Options
+                  {t('hr.overlays.displayOptionsTitle')}
                 </span>
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
                   <label className={`tag-chip ${newWidgetAutoScale ? 'selected' : ''}`} style={{ padding: '5px 10px', fontSize: 12 }}>
@@ -2216,7 +2228,7 @@ export const HeartRateView: React.FC = () => {
                       onChange={(e) => setNewWidgetAutoScale(e.target.checked)}
                       style={{ accentColor: 'var(--md-sys-color-primary)', margin: 0 }}
                     />
-                    Auto-Scale
+                    {t('hr.overlays.autoScale')}
                   </label>
                   <label className={`tag-chip ${newWidgetShowIcon ? 'selected' : ''}`} style={{ padding: '5px 10px', fontSize: 12 }}>
                     <input
@@ -2225,7 +2237,7 @@ export const HeartRateView: React.FC = () => {
                       onChange={(e) => setNewWidgetShowIcon(e.target.checked)}
                       style={{ accentColor: 'var(--md-sys-color-primary)', margin: 0 }}
                     />
-                    Show Icon
+                    {t('hr.overlays.showIcon')}
                   </label>
                   <label className={`tag-chip ${newWidgetShowLabel ? 'selected' : ''}`} style={{ padding: '5px 10px', fontSize: 12 }}>
                     <input
@@ -2234,7 +2246,7 @@ export const HeartRateView: React.FC = () => {
                       onChange={(e) => setNewWidgetShowLabel(e.target.checked)}
                       style={{ accentColor: 'var(--md-sys-color-primary)', margin: 0 }}
                     />
-                    Show BPM Label
+                    {t('hr.overlays.showBpmLabel')}
                   </label>
                   <label className={`tag-chip ${newWidgetShowBattery ? 'selected' : ''}`} style={{ padding: '5px 10px', fontSize: 12 }}>
                     <input
@@ -2243,7 +2255,7 @@ export const HeartRateView: React.FC = () => {
                       onChange={(e) => setNewWidgetShowBattery(e.target.checked)}
                       style={{ accentColor: 'var(--md-sys-color-primary)', margin: 0 }}
                     />
-                    Show Battery % (e.g. 90%)
+                    {t('hr.overlays.showBattery')}
                   </label>
                   <label className={`tag-chip ${newWidgetUseRangeColors ? 'selected' : ''}`} style={{ padding: '5px 10px', fontSize: 12 }}>
                     <input
@@ -2252,7 +2264,7 @@ export const HeartRateView: React.FC = () => {
                       onChange={(e) => setNewWidgetUseRangeColors(e.target.checked)}
                       style={{ accentColor: 'var(--md-sys-color-primary)', margin: 0 }}
                     />
-                    Dynamic Zone Colors
+                    {t('hr.overlays.dynamicZoneColors')}
                   </label>
                 </div>
               </div>
@@ -2267,7 +2279,7 @@ export const HeartRateView: React.FC = () => {
                     onClick={() => setShowCustomCss((v) => !v)}
                   >
                     <span className="material-symbols-rounded" style={{ fontSize: 16 }}>code</span>
-                    {showCustomCss ? 'Hide Custom CSS' : 'Custom CSS'}
+                    {showCustomCss ? t('hr.overlays.hideCustomCss') : t('hr.overlays.customCss')}
                   </button>
 
                   <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
@@ -2277,7 +2289,7 @@ export const HeartRateView: React.FC = () => {
                         className="m3-btn-outlined"
                         onClick={resetOverlayForm}
                       >
-                        Cancel Edit
+                        {t('hr.overlays.cancelEdit')}
                       </button>
                     )}
                     <button
@@ -2289,19 +2301,19 @@ export const HeartRateView: React.FC = () => {
                       <span className="material-symbols-rounded" style={{ fontSize: 18 }}>
                         {editingWidgetId ? 'save' : 'add_to_queue'}
                       </span>
-                      {editingWidgetId ? 'Save Changes' : 'Create Overlay'}
+                      {editingWidgetId ? t('hr.overlays.saveChanges') : t('hr.overlays.createOverlay')}
                     </button>
                   </div>
                 </div>
 
                 {showCustomCss && (
                   <div>
-                    <label className="m3-field-label">Optional Custom CSS Rules</label>
+                    <label className="m3-field-label">{t('hr.overlays.customCssLabel')}</label>
                     <input
                       type="text"
                       value={newWidgetCss}
                       onChange={(e) => setNewWidgetCss(e.target.value)}
-                      placeholder="e.g. text-shadow: 0 0 12px #00E5FF;"
+                      placeholder={t('hr.overlays.customCssPlaceholder')}
                       className="m3-input"
                       style={{ fontFamily: 'monospace' }}
                     />
@@ -2318,7 +2330,7 @@ export const HeartRateView: React.FC = () => {
                 <span className="material-symbols-rounded" style={{ color: 'var(--md-sys-color-primary)', fontSize: 18 }}>
                   widgets
                 </span>
-                Saved Overlays ({widgets.length})
+                {t('hr.overlays.savedOverlaysTitle', { count: widgets.length })}
               </h3>
             </div>
 
@@ -2332,7 +2344,7 @@ export const HeartRateView: React.FC = () => {
                   textAlign: 'center',
                 }}
               >
-                No overlays created yet. Configure one above and click &quot;Create Overlay&quot;.
+                {t('hr.overlays.noOverlaysYet')}
               </div>
             ) : (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
@@ -2380,7 +2392,7 @@ export const HeartRateView: React.FC = () => {
                                   color: 'var(--md-sys-color-primary)',
                                 }}
                               >
-                                Token Protected
+                                {t('hr.overlays.tokenProtected')}
                               </span>
                             )}
                           </div>
@@ -2408,7 +2420,7 @@ export const HeartRateView: React.FC = () => {
                           <span className="material-symbols-rounded" style={{ fontSize: 16 }}>
                             edit
                           </span>
-                          Edit
+                          {t('hr.overlays.edit')}
                         </button>
                         <button
                           type="button"
@@ -2416,12 +2428,12 @@ export const HeartRateView: React.FC = () => {
                           disabled={rotatingWidgetId === w.id}
                           onClick={() => void handleRotateShareToken(w)}
                           style={{ padding: '6px 10px', fontSize: 12 }}
-                          title="Rotate revocable share token"
+                          title={t('hr.overlays.rotateTokenTitle')}
                         >
                           <span className="material-symbols-rounded" style={{ fontSize: 16 }}>
                             key
                           </span>
-                          {rotatingWidgetId === w.id ? 'Rotating...' : 'Rotate Token'}
+                          {rotatingWidgetId === w.id ? t('hr.overlays.rotating') : t('hr.overlays.rotateToken')}
                         </button>
                         <button
                           type="button"
@@ -2432,7 +2444,7 @@ export const HeartRateView: React.FC = () => {
                           <span className="material-symbols-rounded" style={{ fontSize: 16 }}>
                             content_copy
                           </span>
-                          Copy URL
+                          {t('hr.overlays.copyUrl')}
                         </button>
                         <a
                           href={overlayUrl}
@@ -2441,15 +2453,15 @@ export const HeartRateView: React.FC = () => {
                           className="m3-btn-outlined"
                           style={{ padding: '6px 12px', fontSize: 12, textDecoration: 'none' }}
                         >
-                          Preview
+                          {t('hr.overlays.preview')}
                         </a>
                         <button
                           type="button"
                           className="m3-icon-btn"
                           onClick={() => void handleDeleteWidget(w.id)}
                           style={{ color: 'var(--md-sys-color-error)' }}
-                          title="Delete Overlay"
-                          aria-label={`Delete overlay ${w.name}`}
+                          title={t('hr.overlays.deleteOverlayTitle')}
+                          aria-label={t('hr.overlays.deleteOverlayAria', { name: w.name })}
                         >
                           <span className="material-symbols-rounded" style={{ fontSize: 18 }}>
                             delete
@@ -2483,16 +2495,16 @@ export const HeartRateView: React.FC = () => {
             ),
         );
         const endpoints = [
-          { label: 'WebSocket v1 (Live BPM)', value: `${wsOrigin}/api/v1/data/real_time` },
+          { label: t('hr.integrations.endpoints.wsV1'), value: `${wsOrigin}/api/v1/data/real_time` },
           {
-            label: 'WebSocket v2 (Typed Stream)',
+            label: t('hr.integrations.endpoints.wsV2'),
             value: `${wsOrigin}/api/v2/data/real_time?types=heart_rate,battery_level,ingestion_pause`,
           },
-          { label: 'Latest Heart Rate (REST)', value: `${origin}/api/v1/data/heart_rate/latest` },
-          { label: 'Heart Rate Statistics', value: `${origin}/api/v1/statistics?time_range=24h` },
-          { label: 'OAuth2 Authorize', value: `${origin}/oauth2/authorize` },
-          { label: 'OAuth2 Device Flow Init', value: `${origin}/oauth2/device_authorization` },
-          { label: 'OAuth2 Device Verify UI', value: `${origin}/oauth2/device` },
+          { label: t('hr.integrations.endpoints.latestHr'), value: `${origin}/api/v1/data/heart_rate/latest` },
+          { label: t('hr.integrations.endpoints.hrStats'), value: `${origin}/api/v1/statistics?time_range=24h` },
+          { label: t('hr.integrations.endpoints.oauthAuthorize'), value: `${origin}/oauth2/authorize` },
+          { label: t('hr.integrations.endpoints.oauthDeviceInit'), value: `${origin}/oauth2/device_authorization` },
+          { label: t('hr.integrations.endpoints.oauthDeviceUi'), value: `${origin}/oauth2/device` },
         ];
         return (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
@@ -2524,11 +2536,10 @@ export const HeartRateView: React.FC = () => {
                       >
                         devices_other
                       </span>
-                      Link Desktop App or Mod (Device Code)
+                      {t('hr.integrations.deviceCodeTitle')}
                     </h3>
                     <p className="m3-section-subtitle">
-                      Enter the 8-character code displayed by an external app or mod to authorize
-                      live telemetry access via OAuth2 Device Flow.
+                      {t('hr.integrations.deviceCodeSubtitle')}
                     </p>
                   </div>
                 </div>
@@ -2555,7 +2566,7 @@ export const HeartRateView: React.FC = () => {
                     <span className="material-symbols-rounded" style={{ fontSize: 17 }}>
                       verified_user
                     </span>
-                    Verify Code
+                    {t('hr.integrations.verifyCode')}
                   </button>
                 </div>
               </div>
@@ -2571,11 +2582,10 @@ export const HeartRateView: React.FC = () => {
                       >
                         vpn_key
                       </span>
-                      Manual Telemetry Access Token
+                      {t('hr.integrations.manualTokenTitle')}
                     </h3>
                     <p className="m3-section-subtitle">
-                      Mint a 1-year read-only token (heart rate, statistics &amp; profile — zero
-                      diary access) for clients that accept a manual token.
+                      {t('hr.integrations.manualTokenSubtitle')}
                     </p>
                   </div>
                 </div>
@@ -2584,7 +2594,7 @@ export const HeartRateView: React.FC = () => {
                     type="text"
                     value={quickTokenName}
                     onChange={(e) => setQuickTokenName(e.target.value)}
-                    placeholder="Client name (e.g. VRChat OSC)"
+                    placeholder={t('hr.integrations.clientNamePlaceholder')}
                     className="m3-input"
                     style={{ flex: 1, minWidth: 160 }}
                   />
@@ -2597,7 +2607,7 @@ export const HeartRateView: React.FC = () => {
                     <span className="material-symbols-rounded" style={{ fontSize: 17 }}>
                       add_circle
                     </span>
-                    {mintingQuickToken ? 'Generating...' : 'Generate 1-Year Token'}
+                    {mintingQuickToken ? t('hr.integrations.generating') : t('hr.integrations.generateToken')}
                   </button>
                 </div>
                 {mintedQuickToken && (
@@ -2625,9 +2635,9 @@ export const HeartRateView: React.FC = () => {
                       type="button"
                       className="m3-btn-filled"
                       style={{ padding: '6px 12px', fontSize: 12, flexShrink: 0 }}
-                      onClick={() => void handleCopyPlainText(mintedQuickToken, 'access token')}
+                      onClick={() => void handleCopyPlainText(mintedQuickToken, t('hr.integrations.accessTokenLabel'))}
                     >
-                      Copy
+                      {t('hr.integrations.copy')}
                     </button>
                   </div>
                 )}
@@ -2645,10 +2655,10 @@ export const HeartRateView: React.FC = () => {
                     >
                       extension
                     </span>
-                    Authorized Telemetry Integrations ({telemetryTokens.length})
+                    {t('hr.integrations.authorizedTitle', { count: telemetryTokens.length })}
                   </h3>
                   <p className="m3-section-subtitle">
-                    Active OAuth2 clients and scoped telemetry tokens with live stream access.
+                    {t('hr.integrations.authorizedSubtitle')}
                   </p>
                 </div>
                 <button
@@ -2661,7 +2671,7 @@ export const HeartRateView: React.FC = () => {
                   <span className="material-symbols-rounded" style={{ fontSize: 16 }}>
                     refresh
                   </span>
-                  {loadingTokens ? 'Refreshing...' : 'Refresh'}
+                  {loadingTokens ? t('hr.integrations.refreshing') : t('hr.integrations.refresh')}
                 </button>
               </div>
 
@@ -2675,14 +2685,13 @@ export const HeartRateView: React.FC = () => {
                     textAlign: 'center',
                   }}
                 >
-                  No active OAuth2 or telemetry tokens yet. Authorize an external client or
-                  generate a token above.
+                  {t('hr.integrations.noTokens')}
                 </div>
               ) : (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                  {telemetryTokens.map((t) => (
+                  {telemetryTokens.map((token) => (
                     <div
-                      key={t.id}
+                      key={token.id}
                       className="m3-surface-inset"
                       style={{
                         display: 'flex',
@@ -2695,18 +2704,22 @@ export const HeartRateView: React.FC = () => {
                     >
                       <div style={{ minWidth: 0, flex: 1 }}>
                         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                          <span style={{ fontWeight: 700, fontSize: 14 }}>{t.name}</span>
+                          <span style={{ fontWeight: 700, fontSize: 14 }}>{token.name}</span>
                           <code style={{ fontSize: 11.5, color: 'var(--md-sys-color-outline)' }}>
-                            {t.token_prefix}…
+                            {token.token_prefix}…
                           </code>
-                          {t.expires_at && (
+                          {token.expires_at && (
                             <span style={{ fontSize: 11.5, color: 'var(--md-sys-color-outline)' }}>
-                              Expires {new Date(t.expires_at).toLocaleDateString()}
+                              {t('hr.integrations.expires', {
+                                date: new Date(token.expires_at).toLocaleDateString(
+                                  i18n.language.startsWith('fr') ? 'fr-FR' : undefined,
+                                ),
+                              })}
                             </span>
                           )}
                         </div>
                         <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 6 }}>
-                          {t.scopes.map((s) => (
+                          {token.scopes.map((s) => (
                             <span
                               key={s}
                               style={{
@@ -2726,8 +2739,8 @@ export const HeartRateView: React.FC = () => {
                       <button
                         type="button"
                         className="m3-btn-outlined"
-                        disabled={revokingTokenId === t.id}
-                        onClick={() => void handleRevokeIntegrationToken(t)}
+                        disabled={revokingTokenId === token.id}
+                        onClick={() => void handleRevokeIntegrationToken(token)}
                         style={{
                           padding: '6px 12px',
                           fontSize: 12,
@@ -2738,7 +2751,7 @@ export const HeartRateView: React.FC = () => {
                         <span className="material-symbols-rounded" style={{ fontSize: 16 }}>
                           block
                         </span>
-                        {revokingTokenId === t.id ? 'Revoking...' : 'Revoke'}
+                        {revokingTokenId === token.id ? t('hr.integrations.revoking') : t('hr.integrations.revoke')}
                       </button>
                     </div>
                   ))}
@@ -2757,11 +2770,10 @@ export const HeartRateView: React.FC = () => {
                     >
                       api
                     </span>
-                    Self-Hosted Telemetry API Endpoints
+                    {t('hr.integrations.endpointsTitle')}
                   </h3>
                   <p className="m3-section-subtitle">
-                    Wire-compatible OAuth2, REST, and WebSocket v1/v2 endpoints served by this
-                    instance.
+                    {t('hr.integrations.endpointsSubtitle')}
                   </p>
                 </div>
               </div>
@@ -2797,7 +2809,7 @@ export const HeartRateView: React.FC = () => {
                       style={{ padding: '4px 10px', fontSize: 11.5 }}
                       onClick={() => void handleCopyPlainText(ep.value, ep.label)}
                     >
-                      Copy
+                      {t('hr.integrations.copy')}
                     </button>
                   </div>
                 ))}

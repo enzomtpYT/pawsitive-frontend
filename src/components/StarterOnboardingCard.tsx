@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { TagCategory, TagItem } from '../types/models';
 
 interface StarterTemplatePreset {
@@ -92,6 +93,7 @@ export const StarterOnboardingCard: React.FC<StarterOnboardingCardProps> = ({
   onApplyTemplate,
   onDismiss,
 }) => {
+  const { t } = useTranslation();
   const [applyingId, setApplyingId] = useState<string | null>(null);
 
   const handleApply = async (preset: StarterTemplatePreset) => {
@@ -158,18 +160,18 @@ export const StarterOnboardingCard: React.FC<StarterOnboardingCardProps> = ({
             <span className="material-symbols-rounded" style={{ color: 'var(--md-sys-color-primary)', fontSize: 20 }}>
               auto_awesome
             </span>
-            Welcome to Pawsitive — Choose a Starter Template (Optional)
+            {t('ui.starter.title')}
           </h3>
           <p style={{ margin: 0, fontSize: 13, color: 'var(--md-sys-color-on-surface-variant)' }}>
-            Your account starts completely blank. Pick a starter kit below or dismiss to build your own categories from scratch.
+            {t('ui.starter.subtitle')}
           </p>
         </div>
         <button
           type="button"
           className="m3-icon-btn"
           onClick={onDismiss}
-          aria-label="Dismiss starter templates"
-          title="Start blank"
+          aria-label={t('ui.starter.dismissAria')}
+          title={t('ui.starter.dismissTitle')}
         >
           <span className="material-symbols-rounded">close</span>
         </button>
@@ -199,10 +201,10 @@ export const StarterOnboardingCard: React.FC<StarterOnboardingCardProps> = ({
                 <span className="material-symbols-rounded" style={{ fontSize: 18, color: 'var(--md-sys-color-primary)' }}>
                   {preset.icon}
                 </span>
-                {preset.title}
+                {t(`ui.starter.templates.${preset.id}.title`, preset.title)}
               </div>
               <p style={{ margin: '6px 0 0', fontSize: 12, color: 'var(--md-sys-color-on-surface-variant)' }}>
-                {preset.description}
+                {t(`ui.starter.templates.${preset.id}.description`, preset.description)}
               </p>
             </div>
             <button
@@ -212,7 +214,7 @@ export const StarterOnboardingCard: React.FC<StarterOnboardingCardProps> = ({
               onClick={() => void handleApply(preset)}
               style={{ fontSize: 12, padding: '6px 12px', alignSelf: 'flex-start' }}
             >
-              {applyingId === preset.id ? 'Applying...' : 'Use Template'}
+              {applyingId === preset.id ? t('ui.starter.applying') : t('ui.starter.useTemplate')}
             </button>
           </div>
         ))}

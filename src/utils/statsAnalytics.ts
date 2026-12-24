@@ -1,4 +1,6 @@
 import { addDays, differenceInCalendarDays, format, getISODay, parseISO, subDays } from 'date-fns';
+import i18n from '../i18n';
+import { getLocalizedCategoryName } from './categoryI18n';
 import { DayEntry, TagCategory, TagItem } from '../types/models';
 
 export type StatsTimeRange = '30d' | '90d' | '1y' | 'all';
@@ -607,7 +609,16 @@ export function computeMoodTimeline(entries: DayEntry[]): TimelinePoint[] {
 }
 
 export function computeWeekdayMatrix(entries: DayEntry[]): WeekdayStat[] {
-  const labels = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+  const t = i18n.t.bind(i18n);
+  const labels = [
+    t('ui.stats.weekdays.mon', 'Mon'),
+    t('ui.stats.weekdays.tue', 'Tue'),
+    t('ui.stats.weekdays.wed', 'Wed'),
+    t('ui.stats.weekdays.thu', 'Thu'),
+    t('ui.stats.weekdays.fri', 'Fri'),
+    t('ui.stats.weekdays.sat', 'Sat'),
+    t('ui.stats.weekdays.sun', 'Sun'),
+  ];
   const buckets: {
     scores: number[];
     scoreCounts: [number, number, number, number, number];
@@ -768,11 +779,12 @@ export function computeActivityEmotionMoodSankey(
   const usedEmos = new Set<string>();
   const usedMoods = new Set<string>();
 
+  const t = i18n.t.bind(i18n);
   const moodBucket = (score: number): { id: string; label: string; color: string } => {
-    if (score <= 2) return { id: 'mood::low', label: 'Low (1–2)', color: moodColors.low };
-    if (score === 3) return { id: 'mood::neutral', label: 'Okay (3)', color: moodColors.neutral };
-    if (score === 4) return { id: 'mood::good', label: 'Good (4)', color: moodColors.good };
-    return { id: 'mood::great', label: 'Great (5)', color: moodColors.great };
+    if (score <= 2) return { id: 'mood::low', label: t('ui.stats.sankey.low', 'Low (1–2)'), color: moodColors.low };
+    if (score === 3) return { id: 'mood::neutral', label: t('ui.stats.sankey.neutral', 'Okay (3)'), color: moodColors.neutral };
+    if (score === 4) return { id: 'mood::good', label: t('ui.stats.sankey.good', 'Good (4)'), color: moodColors.good };
+    return { id: 'mood::great', label: t('ui.stats.sankey.great', 'Great (5)'), color: moodColors.great };
   };
 
   for (const e of entries) {
@@ -805,10 +817,10 @@ export function computeActivityEmotionMoodSankey(
     nodes.push({ name: `emo::${em}`, label: em, depth: 1 });
   }
   const moodDefs: { id: string; label: string; color: string }[] = [
-    { id: 'mood::great', label: 'Great (5)', color: moodColors.great },
-    { id: 'mood::good', label: 'Good (4)', color: moodColors.good },
-    { id: 'mood::neutral', label: 'Okay (3)', color: moodColors.neutral },
-    { id: 'mood::low', label: 'Low (1–2)', color: moodColors.low },
+    { id: 'mood::great', label: t('ui.stats.sankey.great', 'Great (5)'), color: moodColors.great },
+    { id: 'mood::good', label: t('ui.stats.sankey.good', 'Good (4)'), color: moodColors.good },
+    { id: 'mood::neutral', label: t('ui.stats.sankey.neutral', 'Okay (3)'), color: moodColors.neutral },
+    { id: 'mood::low', label: t('ui.stats.sankey.low', 'Low (1–2)'), color: moodColors.low },
   ];
   for (const m of moodDefs) {
     if (usedMoods.has(m.id)) {
@@ -1465,8 +1477,9 @@ export function computeHabitBiometricMatrix(
     values: Array<number | null>;
   }
 
+  const t = i18n.t.bind(i18n);
   const vectors: MetricVector[] = [
-    { label: 'Mood', values: activeEntries.map((e) => e.score) },
+    { label: t('ui.stats.matrix.mood', 'Mood'), values: activeEntries.map((e) => e.score) },
   ];
 
   // Include up to 6 active habit categories with at least 2 non-zero days
@@ -1479,7 +1492,7 @@ export function computeHabitBiometricMatrix(
     );
     const nonZero = vals.filter((v) => v > 0).length;
     if (nonZero >= 2) {
-      vectors.push({ label: cat.name, values: vals });
+      vectors.push({ label: getLocalizedCategoryName(cat.name, t), values: vals });
     }
   }
 
@@ -1490,7 +1503,7 @@ export function computeHabitBiometricMatrix(
       : null,
   );
   if (sleepVals.filter((v) => v !== null).length >= 3) {
-    vectors.push({ label: 'Sleep (h)', values: sleepVals });
+    vectors.push({ label: t('ui.stats.matrix.sleep', 'Sleep (h)'), values: sleepVals });
   }
 
   const stepVals = activeEntries.map((e) =>
@@ -1499,12 +1512,12 @@ export function computeHabitBiometricMatrix(
       : null,
   );
   if (stepVals.filter((v) => v !== null).length >= 3) {
-    vectors.push({ label: 'Steps', values: stepVals });
+    vectors.push({ label: t('ui.stats.matrix.steps', 'Steps'), values: stepVals });
   }
 
   const hrvVals = activeEntries.map((e) => resolveDayHrvMs(e, hrByDate.get(e.date)));
   if (hrvVals.filter((v) => v !== null).length >= 3) {
-    vectors.push({ label: 'HRV (ms)', values: hrvVals });
+    vectors.push({ label: t('ui.stats.matrix.hrv', 'HRV (ms)'), values: hrvVals });
   }
 
   const restHrVals = activeEntries.map((e) => {
@@ -1514,7 +1527,7 @@ export function computeHabitBiometricMatrix(
     return typeof hr === 'number' && Number.isFinite(hr) && hr > 0 ? hr : null;
   });
   if (restHrVals.filter((v) => v !== null).length >= 3) {
-    vectors.push({ label: 'Resting HR', values: restHrVals });
+    vectors.push({ label: t('ui.stats.matrix.restingHr', 'Resting HR'), values: restHrVals });
   }
 
   if (vectors.length < 2) {
@@ -1581,11 +1594,12 @@ export function computeTimeOfDayMoodCurve(entries: DayEntry[]): {
   totalTimestamped: number;
   buckets: TimeOfDayBucket[];
 } {
+  const t = i18n.t.bind(i18n);
   const defs: Array<{ id: TimeOfDayBucket['id']; label: string; rangeLabel: string }> = [
-    { id: 'morning', label: 'Morning', rangeLabel: '05:00–11:59' },
-    { id: 'afternoon', label: 'Afternoon', rangeLabel: '12:00–16:59' },
-    { id: 'evening', label: 'Evening', rangeLabel: '17:00–21:59' },
-    { id: 'night', label: 'Night', rangeLabel: '22:00–04:59' },
+    { id: 'morning', label: t('ui.stats.tod.morning', 'Morning'), rangeLabel: '05:00–11:59' },
+    { id: 'afternoon', label: t('ui.stats.tod.afternoon', 'Afternoon'), rangeLabel: '12:00–16:59' },
+    { id: 'evening', label: t('ui.stats.tod.evening', 'Evening'), rangeLabel: '17:00–21:59' },
+    { id: 'night', label: t('ui.stats.tod.night', 'Night'), rangeLabel: '22:00–04:59' },
   ];
   const sums = [0, 0, 0, 0];
   const counts = [0, 0, 0, 0];
@@ -1769,8 +1783,12 @@ export function computeRecapDigest(
   period: 'weekly' | 'monthly',
   referenceDate: Date = new Date(),
 ): RecapDigest {
+  const t = i18n.t.bind(i18n);
   const spanDays = period === 'weekly' ? 7 : 30;
-  const periodLabel = period === 'weekly' ? 'Past 7 Days' : 'Past 30 Days';
+  const periodLabel =
+    period === 'weekly'
+      ? t('ui.stats.recap.past7Days', 'Past 7 Days')
+      : t('ui.stats.recap.past30Days', 'Past 30 Days');
   const endDate = format(referenceDate, 'yyyy-MM-dd');
   const startDt = subDays(referenceDate, spanDays - 1);
   const startStr = format(startDt, 'yyyy-MM-dd');
@@ -1821,15 +1839,27 @@ export function computeRecapDigest(
   const health = computeHealthBiometricInsights(current, periodHr);
   const sleepCallout =
     health.sleepVsMood.avgSleepHours !== null
-      ? `Averaged ${health.sleepVsMood.avgSleepHours.toFixed(1)}h sleep${
-          health.sleepVsMood.regression
-            ? ` (r = ${health.sleepVsMood.regression.r >= 0 ? '+' : ''}${health.sleepVsMood.regression.r.toFixed(2)} with mood)`
-            : ''
-        }.`
+      ? t('ui.stats.recap.sleepCallout', {
+          hours: health.sleepVsMood.avgSleepHours.toFixed(1),
+          corr: health.sleepVsMood.regression
+            ? t('ui.stats.recap.sleepCorr', {
+                r: `${health.sleepVsMood.regression.r >= 0 ? '+' : ''}${health.sleepVsMood.regression.r.toFixed(2)}`,
+              })
+            : '',
+          defaultValue: `Averaged ${health.sleepVsMood.avgSleepHours.toFixed(1)}h sleep${
+            health.sleepVsMood.regression
+              ? ` (r = ${health.sleepVsMood.regression.r >= 0 ? '+' : ''}${health.sleepVsMood.regression.r.toFixed(2)} with mood)`
+              : ''
+          }.`,
+        })
       : null;
   const hrvCallout =
     health.hrvVsMood.avgHrvMs !== null
-      ? `Mean HRV RMSSD was ${health.hrvVsMood.avgHrvMs.toFixed(0)} ms across ${health.hrvTimeline.length} day${health.hrvTimeline.length === 1 ? '' : 's'}.`
+      ? t('ui.stats.recap.hrvCallout', {
+          hrv: health.hrvVsMood.avgHrvMs.toFixed(0),
+          count: health.hrvTimeline.length,
+          defaultValue: `Mean HRV RMSSD was ${health.hrvVsMood.avgHrvMs.toFixed(0)} ms across ${health.hrvTimeline.length} day${health.hrvTimeline.length === 1 ? '' : 's'}.`,
+        })
       : null;
 
   const summaryLines: string[] = [];
@@ -1847,32 +1877,73 @@ export function computeRecapDigest(
       topBooster: null,
       sleepCallout,
       hrvCallout,
-      headline: `No entries logged in the ${periodLabel.toLowerCase()} yet.`,
-      summaryLines: ['Log a few days to generate your private on-device recap digest.'],
+      headline: t('ui.stats.recap.noEntriesHeadline', {
+        period: periodLabel.toLowerCase(),
+        defaultValue: `No entries logged in the ${periodLabel.toLowerCase()} yet.`,
+      }),
+      summaryLines: [
+        t(
+          'ui.stats.recap.noEntriesLine',
+          'Log a few days to generate your private on-device recap digest.',
+        ),
+      ],
     };
   }
 
-  let headline = `Average mood ${avgMood.toFixed(2)}/5 across ${loggedDays}/${spanDays} days (${consistencyPct}% consistency)`;
+  let headline = t('ui.stats.recap.headlineAvg', {
+    avg: avgMood.toFixed(2),
+    logged: loggedDays,
+    span: spanDays,
+    pct: consistencyPct,
+    defaultValue: `Average mood ${avgMood.toFixed(2)}/5 across ${loggedDays}/${spanDays} days (${consistencyPct}% consistency)`,
+  });
   if (moodDelta !== null) {
-    const dir = moodDelta > 0.05 ? 'up' : moodDelta < -0.05 ? 'down' : 'steady';
-    headline =
-      dir === 'steady'
-        ? `Mood held steady at ${avgMood.toFixed(2)}/5 (${consistencyPct}% consistency)`
-        : `Mood trended ${dir} ${moodDelta >= 0 ? '+' : ''}${moodDelta.toFixed(2)} to ${avgMood.toFixed(2)}/5`;
+    if (moodDelta >= -0.05 && moodDelta <= 0.05) {
+      headline = t('ui.stats.recap.headlineSteady', {
+        avg: avgMood.toFixed(2),
+        pct: consistencyPct,
+        defaultValue: `Mood held steady at ${avgMood.toFixed(2)}/5 (${consistencyPct}% consistency)`,
+      });
+    } else {
+      const dir =
+        moodDelta > 0.05
+          ? t('ui.stats.recap.dirUp', 'up')
+          : t('ui.stats.recap.dirDown', 'down');
+      headline = t('ui.stats.recap.headlineTrend', {
+        dir,
+        delta: `${moodDelta >= 0 ? '+' : ''}${moodDelta.toFixed(2)}`,
+        avg: avgMood.toFixed(2),
+        defaultValue: `Mood trended ${dir} ${moodDelta >= 0 ? '+' : ''}${moodDelta.toFixed(2)} to ${avgMood.toFixed(2)}/5`,
+      });
+    }
   }
 
   if (bestWeekday) {
-    summaryLines.push(`Best day of the week: ${bestWeekday.label} (${bestWeekday.avg.toFixed(2)}/5 avg).`);
+    summaryLines.push(
+      t('ui.stats.recap.bestWeekdayLine', {
+        day: bestWeekday.label,
+        avg: bestWeekday.avg.toFixed(2),
+        defaultValue: `Best day of the week: ${bestWeekday.label} (${bestWeekday.avg.toFixed(2)}/5 avg).`,
+      }),
+    );
   }
   if (topBooster) {
     const conf =
       topBooster.reliability === 'strong'
         ? 'p < 0.05'
         : topBooster.reliability === 'low_sample'
-          ? `n=${topBooster.count}, low sample`
+          ? t('ui.stats.recap.confLowSample', {
+              count: topBooster.count,
+              defaultValue: `n=${topBooster.count}, low sample`,
+            })
           : `n=${topBooster.count}`;
     summaryLines.push(
-      `Top mood booster: "${topBooster.name}" (+${topBooster.delta.toFixed(2)} vs baseline, ${conf}).`,
+      t('ui.stats.recap.topBoosterLine', {
+        name: topBooster.name,
+        delta: topBooster.delta.toFixed(2),
+        conf,
+        defaultValue: `Top mood booster: "${topBooster.name}" (+${topBooster.delta.toFixed(2)} vs baseline, ${conf}).`,
+      }),
     );
   }
   if (sleepCallout) summaryLines.push(sleepCallout);

@@ -1,0 +1,36 @@
+{
+  "appTitle": "Pawsitive",
+  "nav": {
+    "calendar": "Calendar",
+    "diary": "Diary",
+    "stats": "Stats",
+    "heartRate": "Heart Rate",
+    "settings": "Settings"
+  },
+  "settings": {
+    "title": "Settings",
+    "language": "Language",
+    "languageDescription": "Choose the display language for the web dashboard.",
+    "languageSystem": "Browser Default",
+    "languageEn": "English",
+    "languageFr": "Français"
+  },
+  "defaultCategories": {
+    "emotions": "Emotions",
+    "activities": "Activities",
+    "selfCare": "Self-Care",
+    "meditation": "Meditation",
+    "workouts": "Workouts",
+    "waterIntake": "Water Intake",
+    "exercise": "Exercise",
+    "sleep": "Sleep"
+  },
+  "common": {
+    "save": "Save",
+    "cancel": "Cancel",
+    "delete": "Delete",
+    "edit": "Edit",
+    "close": "Close",
+    "confirm": "Confirm"
+  }
+}

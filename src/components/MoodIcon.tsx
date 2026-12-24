@@ -1,6 +1,7 @@
 import React from 'react';
+import { useTranslation } from 'react-i18next';
 import { MoodPalette } from '../types/models';
-import { DEFAULT_PALETTES, getMoodColorHex, MOOD_LABELS } from '../theme/palettes';
+import { DEFAULT_PALETTES, getMoodColorHex, getMoodLabel } from '../theme/palettes';
 
 interface MoodIconProps {
   score: number;
@@ -19,6 +20,7 @@ export const MoodIcon: React.FC<MoodIconProps> = ({
   withBadge = false,
   selected = false,
 }) => {
+  const { t } = useTranslation();
   const safeScore = Math.max(1, Math.min(5, Math.round(score || 3)));
   const colorHex = getMoodColorHex(palette, safeScore);
   const svgUrl = `/emojis/mood${safeScore}.svg`;
@@ -26,7 +28,7 @@ export const MoodIcon: React.FC<MoodIconProps> = ({
   const iconElement = (
     <span
       role="img"
-      aria-label={MOOD_LABELS[safeScore]}
+      aria-label={getMoodLabel(safeScore, t)}
       style={{
         display: 'inline-block',
         width: size,
